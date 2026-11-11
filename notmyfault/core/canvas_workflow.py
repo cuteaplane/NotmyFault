@@ -4,6 +4,8 @@ import math
 from collections import defaultdict
 from types import MappingProxyType
 
+from notmyfault.core.rule_model import _BINDING_ID_RE
+
 
 CANVAS_NODES = frozenset({'trigger', 'condition', 'logic', 'event_group', 'action_group'})
 GROUP_TYPES = frozenset({'if', 'all', 'any', 'not'})
@@ -26,15 +28,91 @@ def trigger_leaves(rule):
     return [node['trigger'] for node in canvas_nodes(rule) if node.get('type') == 'trigger']
 
 
-def validate_canvas_graph(graph):
-    from notmyfault.core.rule_model import _BINDING_ID_RE
-    errors = []
-    if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), list) or not isinstance(graph.get('edges'), list):
-        return ['workflow 必须包含 nodes 和 edges 数组']
-    if graph.get('entry') is not None:
-        errors.append('平面流程图的入口由连线确定，entry 必须为 null')
-    nodes, identities, branches = {}, set(), {}
-    for index, node in enumerate(graph['nodes']):
+def _validate_trigger_node(node, path, identities, errors):
+    trigger = node.get('trigger')
+    if not isinstance(trigger, dict) or not isinstance(trigger.get('type'), str) or not isinstance(trigger.get('params', {}), dict):
+        errors.append(f'{path}.trigger 必须是插件触发器')
+    else:
+        leaf_id = trigger.get('binding_id')
+        if not isinstance(leaf_id, str) or not _BINDING_ID_RE.fullmatch(leaf_id) or not leaf_id.startswith('t_') or leaf_id in identities:
+            errors.append(f'{path}.trigger.binding_id 无效或重复')
+        if isinstance(leaf_id, str):
+            identities.add(leaf_id)
+    if node.get('occurrence', 'occurred') not in ('occurred', 'absent'):
+        errors.append(f'{path}.occurrence 无效')
+    if node.get('absence_scope', 'run') not in ('run', 'window'):
+        errors.append(f'{path}.absence_scope 无效')
+    if node.get('repeat', 'once_until_seen') not in ('once_until_seen', 'every_window'):
+        errors.append(f'{path}.repeat 无效')
+
+
+def _validate_event_group_node(node, path, identity, branches, errors):
+    if node.get('mode', 'immediate') not in ('immediate', 'wait'):
+        errors.append(f'{path}.mode 必须是 immediate 或 wait')
+    if 'timeout_seconds' in node and node.get('mode') != 'wait':
+        errors.append(f'{path} 只有等待事件组支持 timeout_seconds')
+    if 'timeout_seconds' in node and (not _finite_number(node['timeout_seconds']) or not 0 < node['timeout_seconds'] <= 86400):
+        errors.append(f'{path}.timeout_seconds 必须是 0 到 86400 之间的秒数')
+    if not isinstance(node.get('group_type'), str) or node['group_type'] not in GROUP_TYPES:
+        errors.append(f'{path}.group_type 必须是 if、all、any 或 not')
+    values = node.get('branches', [])
+    if not isinstance(values, list):
+        errors.append(f'{path}.branches 必须是数组')
+        values = []
+    ports, else_count = set(), 0
+    for branch in values:
+        if not isinstance(branch, dict) or not isinstance(branch.get('id'), str) or not branch['id'].startswith('b_'):
+            errors.append(f'{path} 的分支身份无效')
+            continue
+        if branch['id'] in ports:
+            errors.append(f'{path} 的分支身份重复')
+        ports.add(branch['id'])
+        if 'negated' in branch and not isinstance(branch['negated'], bool):
+            errors.append(f'{path} 的分支 negated 必须是布尔值')
+        if branch.get('else'):
+            else_count += 1
+        elif else_count:
+            errors.append(f'{path} 的 ELSE 必须位于最后')
+        if any(field in branch for field in ('condition', 'condition_graph', 'then')):
+            errors.append(f'{path} 的分支使用了已移除的条件模型')
+    if node.get('group_type') == 'if' and (else_count != 1 or len(values) < 2):
+        errors.append(f'{path} 必须包含 IF 和唯一 ELSE')
+    branches[identity] = {
+        branch['id']: branch for branch in values
+        if isinstance(branch, dict) and isinstance(branch.get('id'), str)
+    }
+
+
+def _validate_common_node_fields(node, path, kind, errors):
+    for field in ('duration_seconds', 'within_seconds'):
+        if field in node:
+            value = node[field]
+            if not _finite_number(value) or not 0 < value <= 86400:
+                errors.append(f'{path}.{field} 必须是 0 到 86400 之间的秒数')
+    if 'negated' in node and not isinstance(node['negated'], bool):
+        errors.append(f'{path}.negated 必须是布尔值')
+    op = node.get('op', node.get('group_type'))
+    for option, owner, allowed in (
+        ('consume', 'all', ('matched', 'all', 'none')),
+        ('pick', 'any', ('latest', 'first')),
+        ('repeat', 'not', ('once_until_seen', 'every_window')),
+    ):
+        trigger_repeat = kind == 'trigger' and option == 'repeat'
+        if option in node and not trigger_repeat and (op != owner or node[option] not in allowed):
+            errors.append(f'{path}.{option} 不是该条件组支持的选项')
+    if 'ttl_seconds' in node and (op != 'all' or not _finite_number(node['ttl_seconds']) or node['ttl_seconds'] <= 0):
+        errors.append(f'{path}.ttl_seconds 只用于 AND，必须是大于零的有限秒数')
+    if node.get('parent') is not None and not isinstance(node['parent'], str):
+        errors.append(f'{path}.parent 必须是所属组的节点身份')
+    if 'position' in node:
+        position = node['position']
+        if not isinstance(position, dict) or any(not _finite_number(position.get(key)) for key in ('x', 'y')):
+            errors.append(f'{path}.position 必须是有限数字坐标')
+
+
+def _validate_nodes(values, identities, errors):
+    nodes, branches = {}, {}
+    for index, node in enumerate(values):
         path = f'workflow.nodes[{index}]'
         if not isinstance(node, dict):
             errors.append(f'{path} 必须是对象')
@@ -62,86 +140,20 @@ def validate_canvas_graph(graph):
             if unsupported:
                 errors.append(f'{path} 不支持字段: {", ".join(sorted(unsupported))}')
         if kind == 'trigger':
-            trigger = node.get('trigger')
-            if not isinstance(trigger, dict) or not isinstance(trigger.get('type'), str) or not isinstance(trigger.get('params', {}), dict):
-                errors.append(f'{path}.trigger 必须是插件触发器')
-            else:
-                leaf_id = trigger.get('binding_id')
-                if not isinstance(leaf_id, str) or not _BINDING_ID_RE.fullmatch(leaf_id) or not leaf_id.startswith('t_') or leaf_id in identities:
-                    errors.append(f'{path}.trigger.binding_id 无效或重复')
-                if isinstance(leaf_id, str):
-                    identities.add(leaf_id)
-            if node.get('occurrence', 'occurred') not in ('occurred', 'absent'):
-                errors.append(f'{path}.occurrence 无效')
-            if node.get('absence_scope', 'run') not in ('run', 'window'):
-                errors.append(f'{path}.absence_scope 无效')
-            if node.get('repeat', 'once_until_seen') not in ('once_until_seen', 'every_window'):
-                errors.append(f'{path}.repeat 无效')
-        if kind == 'logic' and node.get('op') not in ('all', 'any', 'not'):
+            _validate_trigger_node(node, path, identities, errors)
+        elif kind == 'logic' and node.get('op') not in ('all', 'any', 'not'):
             errors.append(f'{path}.op 必须是 all、any 或 not')
-        if kind == 'condition':
+        elif kind == 'condition':
             predicate = node.get('predicate')
             if not isinstance(predicate, dict) or 'children' in predicate or predicate.get('op') not in ('eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'is_true', 'is_false', 'exists', 'not_exists', 'run_status'):
                 errors.append(f'{path}.predicate 必须是数据比较或自动化状态判断')
-        if kind == 'event_group':
-            if node.get('mode', 'immediate') not in ('immediate', 'wait'):
-                errors.append(f'{path}.mode 必须是 immediate 或 wait')
-            if 'timeout_seconds' in node and node.get('mode') != 'wait':
-                errors.append(f'{path} 只有等待事件组支持 timeout_seconds')
-            if 'timeout_seconds' in node and (not _finite_number(node['timeout_seconds']) or not 0 < node['timeout_seconds'] <= 86400):
-                errors.append(f'{path}.timeout_seconds 必须是 0 到 86400 之间的秒数')
-            if not isinstance(node.get('group_type'), str) or node['group_type'] not in GROUP_TYPES:
-                errors.append(f'{path}.group_type 必须是 if、all、any 或 not')
-            values = node.get('branches', [])
-            if not isinstance(values, list):
-                errors.append(f'{path}.branches 必须是数组')
-                values = []
-            ports, else_count = set(), 0
-            for branch in values:
-                if not isinstance(branch, dict) or not isinstance(branch.get('id'), str) or not branch['id'].startswith('b_'):
-                    errors.append(f'{path} 的分支身份无效')
-                    continue
-                if branch['id'] in ports:
-                    errors.append(f'{path} 的分支身份重复')
-                ports.add(branch['id'])
-                if 'negated' in branch and not isinstance(branch['negated'], bool):
-                    errors.append(f'{path} 的分支 negated 必须是布尔值')
-                if branch.get('else'):
-                    else_count += 1
-                elif else_count:
-                    errors.append(f'{path} 的 ELSE 必须位于最后')
-                if any(field in branch for field in ('condition', 'condition_graph', 'then')):
-                    errors.append(f'{path} 的分支使用了已移除的条件模型')
-            if node.get('group_type') == 'if' and (else_count != 1 or len(values) < 2):
-                errors.append(f'{path} 必须包含 IF 和唯一 ELSE')
-            branches[identity] = {
-                branch['id']: branch for branch in values
-                if isinstance(branch, dict) and isinstance(branch.get('id'), str)
-            }
-        for field in ('duration_seconds', 'within_seconds'):
-            if field in node:
-                value = node[field]
-                if not _finite_number(value) or not 0 < value <= 86400:
-                    errors.append(f'{path}.{field} 必须是 0 到 86400 之间的秒数')
-        if 'negated' in node and not isinstance(node['negated'], bool):
-            errors.append(f'{path}.negated 必须是布尔值')
-        op = node.get('op', node.get('group_type'))
-        for option, owner, allowed in (
-            ('consume', 'all', ('matched', 'all', 'none')),
-            ('pick', 'any', ('latest', 'first')),
-            ('repeat', 'not', ('once_until_seen', 'every_window')),
-        ):
-            trigger_repeat = kind == 'trigger' and option == 'repeat'
-            if option in node and not trigger_repeat and (op != owner or node[option] not in allowed):
-                errors.append(f'{path}.{option} 不是该条件组支持的选项')
-        if 'ttl_seconds' in node and (op != 'all' or not _finite_number(node['ttl_seconds']) or node['ttl_seconds'] <= 0):
-            errors.append(f'{path}.ttl_seconds 只用于 AND，必须是大于零的有限秒数')
-        if node.get('parent') is not None and not isinstance(node['parent'], str):
-            errors.append(f'{path}.parent 必须是所属组的节点身份')
-        if 'position' in node:
-            position = node['position']
-            if not isinstance(position, dict) or any(not _finite_number(position.get(key)) for key in ('x', 'y')):
-                errors.append(f'{path}.position 必须是有限数字坐标')
+        elif kind == 'event_group':
+            _validate_event_group_node(node, path, identity, branches, errors)
+        _validate_common_node_fields(node, path, kind, errors)
+    return nodes, branches
+
+
+def _validate_parents(nodes, errors):
     for identity, node in nodes.items():
         visited, parent = {identity}, node.get('parent')
         while isinstance(parent, str):
@@ -153,6 +165,26 @@ def validate_canvas_graph(graph):
                 break
             visited.add(parent)
             parent = nodes[parent].get('parent')
+
+
+def _source_ports(identity, source, branches):
+    if source.get('group_type') == 'if':
+        return branches.get(identity, {})
+    kind = source.get('type')
+    if kind == 'trigger':
+        return ('event',)
+    if kind in ('logic', 'condition', 'event_group'):
+        return ('result',)
+    if kind == 'action_group':
+        return ('next', 'entry')
+    if kind == 'end':
+        return ()
+    if kind == 'merge':
+        return ('next',)
+    return ('next', 'failure')
+
+
+def _validate_edges(edges, nodes, branches, errors):
     adjacency, outlets, pairs, inputs = defaultdict(list), set(), set(), defaultdict(int)
     def action_scope(identity):
         parent = nodes[identity].get('parent')
@@ -163,7 +195,7 @@ def validate_canvas_graph(graph):
                 return parent
             parent = nodes[parent].get('parent')
         return None
-    for index, edge in enumerate(graph['edges']):
+    for index, edge in enumerate(edges):
         path = f'workflow.edges[{index}]'
         if not isinstance(edge, dict) or not isinstance(edge.get('source'), str) or not isinstance(edge.get('target'), str) or edge['source'] not in nodes or edge['target'] not in nodes:
             errors.append(f'{path} 引用的节点不存在')
@@ -181,8 +213,7 @@ def validate_canvas_graph(graph):
         if channel not in ('control', 'condition'):
             errors.append(f'{path}.channel 必须是 control 或 condition')
         source_kind, target_kind = source.get('type'), target.get('type')
-        valid_ports = branches.get(edge['source'], {}) if source.get('group_type') == 'if' else ('event',) if source_kind == 'trigger' else ('result',) if source_kind in ('logic', 'condition', 'event_group') else ('next', 'entry') if source_kind == 'action_group' else () if source_kind == 'end' else ('next',) if source_kind == 'merge' else ('next', 'failure')
-        if port not in valid_ports:
+        if port not in _source_ports(edge['source'], source, branches):
             errors.append(f'{path} 的来源端口不存在')
         if channel == 'condition':
             if source.get('type') not in ('trigger', 'condition', 'logic', 'event_group') or target.get('type') not in ('logic', 'event_group'):
@@ -213,26 +244,39 @@ def validate_canvas_graph(graph):
             if port == 'failure' and target_kind != 'action_group':
                 errors.append(f'{path} 失败出口只能连接动作组')
         adjacency[edge['source']].append(edge['target'])
-    handlers = {edge['target'] for edge in graph['edges'] if isinstance(edge, dict)
+    return adjacency, outlets, inputs
+
+
+def _validate_recovery_handlers(edges, errors):
+    handlers = {edge['target'] for edge in edges if isinstance(edge, dict)
                 and edge.get('channel') == 'control' and edge.get('port') == 'failure'
                 and isinstance(edge.get('target'), str)}
-    for edge in graph['edges']:
+    for edge in edges:
         if not isinstance(edge, dict) or edge.get('channel') != 'control':
             continue
         if isinstance(edge.get('target'), str) and edge['target'] in handlers and edge.get('port') != 'failure':
             errors.append('补救动作组不能同时连接主流程入口')
         if isinstance(edge.get('source'), str) and edge['source'] in handlers and edge.get('port') == 'next':
             errors.append('补救动作组按停止／继续设置返回，不能连接对外 next 出口')
+
+
+def _validate_condition_inputs(inputs, nodes, errors):
     for (identity, port), count in inputs.items():
         node = nodes[identity]
         if count > 1 and node.get('group_type') == 'if':
             errors.append('IF 或 ELIF 只能直接连接一个条件，请先组合 AND 或 OR')
         if count > 1 and (node.get('group_type') == 'not' or node.get('op') == 'not'):
             errors.append('NOT 只能连接一个条件')
+
+
+def _validate_branch_outlets(branches, outlets, inputs, errors):
     for identity, values in branches.items():
         for port, branch in values.items():
             if not branch.get('else') and (identity, port) in outlets and not inputs[identity, port]:
                 errors.append('IF 或 ELIF 已连接动作，请先连接该分支的条件')
+
+
+def _validate_cycles(nodes, adjacency, errors):
     visited, visiting = set(), set()
     def visit(identity):
         if identity in visiting:
@@ -247,12 +291,31 @@ def validate_canvas_graph(graph):
         visited.add(identity)
     for identity in nodes:
         visit(identity)
+
+
+def _validate_wait_groups(graph, nodes, errors):
+    program = CanvasProgram({'workflow': graph})
+    active = program.active_nodes()
+    for identity in active:
+        if nodes[identity].get('mode') == 'wait' and not program.event_dependencies(identity):
+            errors.append('等待事件组必须连接触发器')
+
+
+def validate_canvas_graph(graph):
+    errors = []
+    if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), list) or not isinstance(graph.get('edges'), list):
+        return ['workflow 必须包含 nodes 和 edges 数组']
+    if graph.get('entry') is not None:
+        errors.append('平面流程图的入口由连线确定，entry 必须为 null')
+    nodes, branches = _validate_nodes(graph['nodes'], set(), errors)
+    _validate_parents(nodes, errors)
+    adjacency, outlets, inputs = _validate_edges(graph['edges'], nodes, branches, errors)
+    _validate_recovery_handlers(graph['edges'], errors)
+    _validate_condition_inputs(inputs, nodes, errors)
+    _validate_branch_outlets(branches, outlets, inputs, errors)
+    _validate_cycles(nodes, adjacency, errors)
     if not errors:
-        program = CanvasProgram({'workflow': graph})
-        active = program.active_nodes()
-        for identity in active:
-            if nodes[identity].get('mode') == 'wait' and not program.event_dependencies(identity):
-                errors.append('等待事件组必须连接触发器')
+        _validate_wait_groups(graph, nodes, errors)
     return errors
 
 
