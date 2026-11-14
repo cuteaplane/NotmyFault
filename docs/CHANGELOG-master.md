@@ -68,6 +68,8 @@
 - 桌面入口按需加载引擎和通知依赖，本机 HTTP 请求不再读取系统代理或加载 HTTPS 证书存储。
 - 生产页面等待桌面桥接就绪后挂载，不再误向静态文件服务请求引擎 API；首页复用已取得的引擎状态。
 - 移除重复的“引擎已启动”托盘气泡，保留“NotmyFault 已加载”通知，并将 WinRT 通知创建与发送串行处理。
+- 移除 `EngineRunner._cleanup` 在 `self._tray.stop()` 之后无效的退出托盘通知调用。
+- Dashboard 移除插件索引入口；插件仍可通过本地 `.nmfp` 包安装。
 
 ### 新增内置插件
 
@@ -115,6 +117,8 @@
 
 ### 内置插件修复与 Linux 支持
 
+- `create_shortcut` 动作与平台 `Desktop.create_shortcut` 门面恢复可选 `working_directory` 参数（Windows 写入 `.lnk` 工作目录，Linux 写入 `.desktop` 的 `Path`，含换行时拒绝）。
+- `WindowBackend.info` 在 Linux 后端入口统一规范化 `window_id` 格式，`window_control` 基于列表匹配的目标直接复用 `list()` 返回信息，不再逐窗重复查询 `info()`；Windows `set_wallpaper` 改为先写入注册表样式再调用 `SystemParametersInfoW`。
 - 电源计划支持 Linux 的 powerprofilesctl；`run_powershell` 明确限定 Windows。
 - Linux X11 增加窗口枚举与控制，窗口标题、置顶和窗口控制共用窗口后端。窗口控制依赖 wmctrl、xprop、xdotool 和 xrandr，不支持 Wayland。
 - 补充 GNOME／KDE 显示器电源和空闲时间查询、ydotool 套接字查找；缺少 `XDG_SESSION_ID` 时，通过 loginctl 查找锁屏与注销所需会话。
@@ -162,9 +166,15 @@
 - `outputs` 只接受输出字段的对象数组，移除字符串数组等旧声明形式。
 - 移除类型别名 `integer`、`boolean`、`list`，以及数组输出的 `item_type` 和参数编辑器的 `accepts_legacy`；数组元素类型使用 `value_type.items`。
 - 移除显示器控制的 `low_brightness`、`high_brightness` 操作；文件信息输出使用 `modified_time`，移除 `file_info.modified_at`。
+- `window_control` 与 `window_pin` 删除整数字段 `hwnd`，统一使用不透明字符串 `window_id`；`window_control` 的 `target` 参数选项 `hwnd` 改为 `window_id`。
+- `power_plan` 输出删除 `guid`，`profile` 改为必选输出（Windows 为 GUID，Linux 为档位名）。
+- `wifi_connect` 输出删除 `action`、`previous_ssid` 和 `changed`，保留 `ssid`、`connected` 和 `method`。
 
 #### 安全与安装
 
+- 修复普通插件安装跳过私钥密码校验的问题。本地存在签名私钥时，直接上传和预览后安装均先读取私钥并核对受信任公钥；加密私钥必须提供正确密码。校验失败不执行构建、不写入安装目录，也不消耗未变化的预览。
+- 作者插件副签与构建产物签名复用当次安装已校验的私钥，不重复解密；未配置本地签名私钥时，普通插件保留原有安装行为，作者插件副签与构建签名仍需要本地私钥。
+- `build.py init-keys` 新增 `--pin` 标志，仅在显式传入 `--pin` 时将用户公钥写入 `notmyfault/security/signing_keys.py`；`installer/windows/InstallEngine.cs` 全新安装调用传入 `--pin`。
 - 移除 `normal` 安全模式，以及 `NOTMYFAULT_MODE` 的 `dev`、`develop` 取值。保留 `alpha` 对应 permissive，`stable`、`master` 对应 strict，环境变量只能提高安全等级。
 - 移除 `official-legacy` 和旧签名摘要格式。插件元数据使用 `signature_kind`，不再使用 `signature_source`、`signature_format`；移除 `inspection_report.signature` 和 `sign_plugin` 的 `json_name` 参数。
 - 安装器不再识别没有安装标记的旧目录，也不再读取 `installer-build.json`。
