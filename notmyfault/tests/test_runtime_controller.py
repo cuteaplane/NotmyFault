@@ -115,6 +115,7 @@ def test_desktop_runner_forwards_event_sink_to_engine_factory(monkeypatch, tmp_p
         "engine_stop",
         "history_flush",
     ]
+    assert notifications == []
 
 
 def test_force_shutdown_flushes_history_after_worker_shutdown(monkeypatch, tmp_path):

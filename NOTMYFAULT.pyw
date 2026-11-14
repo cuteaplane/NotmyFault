@@ -464,8 +464,6 @@ class EngineRunner:
                         print("[Cleanup] 运行历史写入超时", file=sys.stderr)
                 except Exception as error:
                     print(f"[Cleanup] 运行历史落盘失败: {error}", file=sys.stderr)
-            if self._tray and stopped:
-                self._tray.show_balloon("NotmyFault", "引擎已停止", 1)
             if self._api_socket is not None:
                 try:
                     self._api_socket.close()
