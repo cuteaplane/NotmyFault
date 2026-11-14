@@ -92,6 +92,30 @@ def test_build_unlock_removes_password_before_signing(tmp_path, monkeypatch):
     assert "NOTMYFAULT_SIGNING_PASSPHRASE" not in os.environ
 
 
+def test_init_keys_pins_user_public_key_only_with_pin_flag(tmp_path, monkeypatch):
+    import build
+    from pathlib import Path
+    from notmyfault.security import signing_keys
+
+    signing_module = tmp_path / "signing_keys.py"
+    original = Path(signing_keys.__file__).read_text(encoding="utf-8")
+    signing_module.write_text(original, encoding="utf-8")
+    private_dir = tmp_path / ".private"
+    monkeypatch.setattr(build, "PRIVATE_DIR", private_dir)
+    monkeypatch.setattr(build, "PRIVATE_KEY_FILE", private_dir / "signing_private_key.pem")
+    monkeypatch.setattr(build, "SIGNING_MODULE", signing_module)
+    monkeypatch.setattr(signing_keys, "USER_PUBLIC_KEY", signing_keys.USER_PUBLIC_KEY)
+
+    build.cmd_init_keys({})
+    assert (private_dir / "signing_public.pem").exists()
+    assert signing_module.read_text(encoding="utf-8") == original
+
+    build.cmd_init_keys({"force": True, "pin": True})
+    expected_pub = (private_dir / "signing_public.pem").read_bytes()
+    assert repr(expected_pub) in signing_module.read_text(encoding="utf-8")
+    assert signing_keys.USER_PUBLIC_KEY == expected_pub
+
+
 class TestPluginFiles:
     def test_empty_dir(self, tmp_path):
         assert signing.plugin_files(tmp_path) == []

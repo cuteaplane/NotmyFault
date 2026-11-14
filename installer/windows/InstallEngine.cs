@@ -186,7 +186,7 @@ namespace NotmyFault.Setup
                     else
                     {
                         string initialize = signingInput +
-                            "sys.argv=['build.py','init-keys','--encrypt']; " +
+                            "sys.argv=['build.py','init-keys','--encrypt','--pin']; " +
                             "runpy.run_path('build.py',run_name='__main__')";
                         Run(python, PythonArguments + "-c " + Quote(initialize), app, directory, log, 2,
                             "正在创建加密签名密钥", progress, token, false, options.SigningPassword);

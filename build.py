@@ -102,7 +102,11 @@ def cmd_init_keys(args):
     print(f"+ 用户公钥: {pub_file}（不检入 git）")
     print(f"+ 公钥指纹: {hashlib.sha256(pub_bytes).hexdigest()[:16]}...")
     
-    pin_user_public_key(pub_bytes)
+    if args.get("pin"):
+        pin_user_public_key(pub_bytes)
+        print(f"+ 固定用户公钥: {SIGNING_MODULE}")
+    elif not args.get("builtin"):
+        print(f"~ 未改写 {SIGNING_MODULE}；需固定用户公钥时追加 --pin")
     if args.get("builtin"):
         _write_public_key("BUILTIN_PUBLIC_KEY", "bytes", pub_bytes)
         print(f"+ 内置公钥: {SIGNING_MODULE}（检入 git）")
@@ -289,6 +293,7 @@ def _print_usage(cmds):
     print("用法: python build.py <command> [options]")
     print(f"命令: {', '.join(sorted(cmds))}")
     print("选项: --force                  强制覆盖已有密钥（仅 init-keys）")
+    print("      --pin                    将新用户公钥写入 signing_keys.py（仅 init-keys）")
     print("      --builtin                同时写入内置公钥到 signing_keys.py")
     print("      --encrypt                用密码加密私钥（init-keys 用）")
     print("      --security-mode=MODE     指定安全模式: strict / permissive")
@@ -314,6 +319,7 @@ def main():
             security_mode = a.split("=", 1)[1].strip().lower()
     args = {
         "force": "--force" in sys.argv,
+        "pin": "--pin" in sys.argv,
         "builtin": "--builtin" in sys.argv,
         "encrypt": "--encrypt" in sys.argv,
         "security_mode": security_mode,
