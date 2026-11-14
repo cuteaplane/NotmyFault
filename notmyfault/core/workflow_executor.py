@@ -7,6 +7,7 @@ import threading
 import time
 from decimal import Decimal
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from notmyfault.core.bindings import (
@@ -120,6 +121,18 @@ class PreparedAction:
     module: Any
     timeout_seconds: float | None
     context_sources: tuple | None = None
+
+
+class NodeOutcome(Enum):
+    SUCCESS = "success"
+    FAILURE = "failure"
+    CONTINUE = "continue"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutedNode:
+    outcome: NodeOutcome
+    following: str | None = None
 
 
 class WorkflowExecutor:
@@ -344,13 +357,15 @@ class WorkflowExecutor:
             if cancel.is_set():
                 return False
             if executed is not None and current in executed:
-                # 该节点已由本次手动测试的其它入口执行过，复用其结果，避免重复触发真实动作
-                terminal, following = executed[current]
-                if terminal is not None:
-                    return terminal
+                # 共享节点已在本次手动测试的另一条入口执行过，直接复用结果
+                record = executed[current]
+                if record.outcome is NodeOutcome.SUCCESS:
+                    return True
+                if record.outcome is NodeOutcome.FAILURE:
+                    return False
                 if current == end_id:
                     break
-                current = following
+                current = record.following
                 continue
             observation = context.get('_event_observation')
             if observation is not None:
@@ -380,7 +395,7 @@ class WorkflowExecutor:
                         self._group_event('run.group.failed', node, rule_name, context, status=status,
                             error={'code': 'action_cancelled' if cancel.is_set() else 'event_wait_timeout', 'message': message})
                         if executed is not None:
-                            executed[current] = (False, None)
+                            executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                         return False
                     self._group_event('run.group.awakened', node, rule_name, context)
                 try:
@@ -391,7 +406,7 @@ class WorkflowExecutor:
                         evaluated_branches=context.get('_group_evaluated_branches', []),
                         error={'code': getattr(error, 'code', 'condition_evaluation_failed'), 'message': str(error)})
                     if executed is not None:
-                        executed[current] = (False, None)
+                        executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                     return False
                 result = {'branch': port} if node.get('group_type') == 'if' else {'matched': port is not None}
                 context['steps'][current] = {'type': kind, 'status': 'ok', 'result': result, 'error': None}
@@ -419,7 +434,7 @@ class WorkflowExecutor:
                     self._group_event('run.group.skipped', node, rule_name, context, status='skipped', reason=str(error))
                     following = program.successors.get((current, 'next'))
                     if executed is not None:
-                        executed[current] = (None, following)
+                        executed[current] = ExecutedNode(NodeOutcome.CONTINUE, following)
                     current = following
                     continue
                 except (BindingResolutionError, ValueError, TypeError) as error:
@@ -431,15 +446,15 @@ class WorkflowExecutor:
                     duration_ms=round((self._clock.monotonic() - started) * 1000))
                 if recovered:
                     if executed is not None:
-                        executed[current] = (ok, None)
+                        executed[current] = ExecutedNode(NodeOutcome.SUCCESS if ok else NodeOutcome.FAILURE)
                     return ok
                 if not ok and (context.get('_in_recovery') or node.get('on_error', 'stop') != 'continue'):
                     if executed is not None:
-                        executed[current] = (False, None)
+                        executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                     return False
             elif kind == 'end':
                 if executed is not None:
-                    executed[current] = (True, None)
+                    executed[current] = ExecutedNode(NodeOutcome.SUCCESS)
                 return True
             elif kind != 'merge':
                 ok = self._execute_node(node, rule_name, context)
@@ -447,7 +462,7 @@ class WorkflowExecutor:
                     step_status = context['steps'][current]['status']
                     if cancel.is_set() or step_status in ('cancelled', 'timed_out') or context.get('_in_recovery'):
                         if executed is not None:
-                            executed[current] = (False, None)
+                            executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                         return False
                     handler = program.successors.get((current, 'failure'))
                     if handler is not None:
@@ -463,24 +478,24 @@ class WorkflowExecutor:
                             rule_name, context, recovery_group_id=handler)
                         if not recovered:
                             if executed is not None:
-                                executed[current] = (False, None)
+                                executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                             return False
                         if node.get('on_error', 'stop') != 'continue':
                             context['_recovered_stop'] = True
                             if executed is not None:
-                                executed[current] = (True, None)
+                                executed[current] = ExecutedNode(NodeOutcome.SUCCESS)
                             return True
                     elif node.get('on_error', 'stop') != 'continue':
                         if executed is not None:
-                            executed[current] = (False, None)
+                            executed[current] = ExecutedNode(NodeOutcome.FAILURE)
                         return False
             if current == end_id:
                 if executed is not None:
-                    executed[current] = (True, None)
+                    executed[current] = ExecutedNode(NodeOutcome.SUCCESS)
                 break
             following = program.successors.get((current, port)) if port is not None else None
             if executed is not None:
-                executed[current] = (None, following)
+                executed[current] = ExecutedNode(NodeOutcome.CONTINUE, following)
             current = following
         return True
 

@@ -86,7 +86,7 @@ class StateStore:
 
     @staticmethod
     def _discard_connection(connection):
-        # 写入失败后回滚并丢掉连接，下次写入重新连接，避免一次磁盘错误让存储永久不可用。
+        # 写入失败后连接可能已坏，回滚并丢弃，下次写入再重新打开
         if connection is None:
             return None
         try:

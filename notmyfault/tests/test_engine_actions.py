@@ -1198,17 +1198,21 @@ class TestExecuteAction:
         })
         context = _context()
 
-        ok = execute_sequence(engine, [{
-            "type": "integer_only", "binding_id": "a_invalid01", "params": {
-                "count": {"$ref": {"scope": "event", "path": ["count"]}},
-            },
-        }], "规则", context)
+        try:
+            ok = execute_sequence(engine, [{
+                "type": "integer_only", "binding_id": "a_invalid01", "params": {
+                    "count": {"$ref": {"scope": "event", "path": ["count"]}},
+                },
+            }], "规则", context)
 
-        assert not ok
-        assert context["steps"]["a_invalid01"]["status"] == "failed"
-        failures = [data for name, data in events if name == "run.step.failed"]
-        assert len(failures) == 1
-        assert failures[0]["step_id"] == "a_invalid01"
+            assert not ok
+            assert context["steps"]["a_invalid01"]["status"] == "failed"
+            assert engine.events.flush()
+            failures = [data for name, data in events if name == "run.step.failed"]
+            assert len(failures) == 1
+            assert failures[0]["step_id"] == "a_invalid01"
+        finally:
+            engine.shutdown(2)
 
     @pytest.mark.parametrize("validation", [[], ["参数无效"], RuntimeError("校验异常")])
     def test_validate_params_called(self, validation):
