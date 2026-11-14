@@ -433,6 +433,35 @@ class WindowBackendTests(LinuxPathTest):
         self.assertTrue(info["maximized"])
         self.assertIsNone(info["opacity"])
 
+    def test_info_normalizes_window_id_format(self):
+        listing = self._window_line() + "\n"
+        runner = FakeRunner(
+            paths={"wmctrl": "/usr/bin/wmctrl", "xprop": "/usr/bin/xprop"},
+            results=[
+                ok(stdout=listing),
+                ok(stdout="_NET_WM_STATE(ATOM) = "),
+                ok(stdout=""),
+                ok(stdout='WM_CLASS(STRING) = "a", "b"'),
+            ],
+        )
+        with patch.object(psutil, "Process") as process_cls:
+            process_cls.return_value.name.return_value = "app"
+            backend = WindowBackend(runner)
+            found = backend.info("0X0002")
+            unmapped = backend.info("0x0002")
+
+        self.assertEqual(found["window_id"], "0x2")
+        self.assertEqual(found["title"], "记事本")
+        self.assertEqual(unmapped["window_id"], "0x2")
+        self.assertEqual(
+            runner.calls[-1]["args"],
+            ["/usr/bin/xprop", "-id", "0x2", "WM_CLASS"],
+        )
+        call_count = len(runner.calls)
+        with self.assertRaises(BackendInvalidError):
+            backend.info("not-hex")
+        self.assertEqual(len(runner.calls), call_count)
+
     def test_monitors_from_xrandr(self):
         output = (
             "Monitors: 2\n"

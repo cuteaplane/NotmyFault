@@ -175,13 +175,14 @@ class WindowBackend:
 
     def info(self, window_id: str) -> dict | None:
         self._require_x11()
-        base = next((item for item in self._enumerate() if item["window_id"] == window_id), None)
+        normalized = self._hex_id(window_id)
+        base = next((item for item in self._enumerate() if item["window_id"] == normalized), None)
         if base is None:
             # windowunmap 后 wmctrl 列表没有它，但 xprop 还能读到
-            if not self._exists(window_id):
+            if not self._exists(normalized):
                 return None
             return {
-                "window_id": window_id,
+                "window_id": normalized,
                 "title": "",
                 "class_name": "",
                 "pid": 0,

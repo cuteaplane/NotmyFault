@@ -165,7 +165,7 @@ class Window(_Domain):
 
     @_op(ids.WINDOW_PIN)
     def set_pinned(self, action: str, target: str, title: str = "") -> dict:
-        """置顶、取消置顶或切换窗口，返回 state 和 window_id"""
+        """置顶、取消置顶或切换窗口，target 可传 active、title 或 window_id，返回 state 和 window_id"""
 
 
 class Display(_Domain):
@@ -291,7 +291,9 @@ class Desktop(_Domain):
         """设置壁纸，style 为 fill、fit、stretch、center、tile 或 span"""
 
     @_op(ids.DESKTOP_SHORTCUT)
-    def create_shortcut(self, target, location, name, arguments="", icon="") -> dict:
+    def create_shortcut(
+        self, target, location, name, arguments="", icon="", working_directory="",
+    ) -> dict:
         """创建快捷方式并返回 shortcut_path"""
 
 

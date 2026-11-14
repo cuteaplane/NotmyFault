@@ -677,8 +677,8 @@ def test_speech_desktop_wallpaper(speech_desktop_platform, monkeypatch, tmp_path
     if name == "linux":
         assert runner.calls[-1][0][-2:] == ["picture-options", gnome]
     else:
-        assert events[0][0] == "SPI"
-        assert events[1:] == [("WallpaperStyle", windows), ("TileWallpaper", "1" if style == "tile" else "0")]
+        assert events[:2] == [("WallpaperStyle", windows), ("TileWallpaper", "1" if style == "tile" else "0")]
+        assert len(events) == 3 and events[2][0] == "SPI"
 
 
 @pytest.mark.parametrize("style", ["fit", "stretch", "center", "tile", "span"])
@@ -728,6 +728,26 @@ def test_speech_desktop_shortcut(speech_desktop_platform, monkeypatch, tmp_path,
         assert kwargs["env"]["NMF_LNK_LOCATION"] == location
         assert kwargs["env"]["NMF_LNK_WORKDIR"] == ""
         assert result == {"shortcut_path": "/isolated/快捷.lnk"}
+
+
+def test_speech_desktop_shortcut_working_directory(speech_desktop_platform, monkeypatch, tmp_path):
+    name, runner, _ = speech_desktop_platform
+    from pathlib import Path
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    (tmp_path / "Desktop").mkdir()
+    backend = importlib.import_module(f"notmyfault.platform.{name}.desktop").DesktopBackend(runner)
+    workdir = " /tmp/work dir\t" if name == "linux" else r"C:\Work Dir"
+    result = backend.create_shortcut("/tmp/tool", "desktop", "快捷", working_directory=workdir)
+    if name == "linux":
+        content = Path(result["shortcut_path"]).read_text(encoding="utf-8")
+        assert "Path=\\s/tmp/work\\sdir\\t\n" in content
+    else:
+        _, kwargs = runner.calls[-1]
+        assert kwargs["env"]["NMF_LNK_WORKDIR"] == workdir
+    with pytest.raises(BackendInvalidError, match="换行"):
+        backend.create_shortcut("/tmp/tool", "desktop", "快捷", working_directory="dir\nX=1")
 
 
 

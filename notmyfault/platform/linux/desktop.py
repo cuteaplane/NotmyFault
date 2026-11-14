@@ -83,7 +83,7 @@ class DesktopBackend:
             raise BackendInvalidError("不支持的图片格式，仅支持 jpg/jpeg/png/bmp")
         return absolute
 
-    def _shortcut_values(self, target, location, name, arguments, icon):
+    def _shortcut_values(self, target, location, name, arguments, icon, working_directory=""):
         if location == "path":
             raise BackendInvalidError("location=path 需要输出目录参数，当前接口未提供")
         if location not in ("desktop", "start_menu", "startup"):
@@ -92,8 +92,9 @@ class DesktopBackend:
             raise BackendInvalidError("快捷方式名称不合法")
         if not isinstance(target, str) or not target or any(ch in target for ch in ("\r", "\n")):
             raise BackendInvalidError("快捷方式目标路径为空或含换行")
-        if any(ch in arguments for ch in ("\r", "\n")):
-            raise BackendInvalidError("快捷方式参数不能换行")
+        for value, label in ((arguments, "参数"), (working_directory, "工作目录"), (icon, "图标路径")):
+            if not isinstance(value, str) or any(ch in value for ch in ("\r", "\n")):
+                raise BackendInvalidError(f"快捷方式{label}不能换行")
         return name.strip()
 
     def set_wallpaper(self, path, style):
@@ -121,8 +122,8 @@ class DesktopBackend:
             if result.returncode:
                 raise BackendFailedError(failed_detail(result))
 
-    def create_shortcut(self, target, location, name, arguments="", icon=""):
-        name = self._shortcut_values(target, location, name, arguments, icon)
+    def create_shortcut(self, target, location, name, arguments="", icon="", working_directory=""):
+        name = self._shortcut_values(target, location, name, arguments, icon, working_directory)
         try:
             argument_parts = shlex.split(arguments) if arguments else []
         except ValueError as error:
@@ -145,6 +146,8 @@ class DesktopBackend:
             f"Exec={exec_line}\n"
             "Terminal=false\n"
         )
+        if working_directory:
+            desktop_entry += f"Path={desktop_value(working_directory)}\n"
         if icon:
             desktop_entry += f"Icon={desktop_value(icon)}\n"
         if location == "desktop":
