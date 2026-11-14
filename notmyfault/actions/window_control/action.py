@@ -103,14 +103,19 @@ def _matches(info, options):
 
 def _select(backend, options):
     target = options["target"]
-    handles = [backend.foreground()] if target == "active" else [options["window_id"]] if target == "window_id" else [item["window_id"] for item in backend.list()]
-    result = []
-    for hwnd in handles:
-        info = backend.info(hwnd) if hwnd is not None else None
-        if info is None or not info["visible"] and not options["include_hidden"] and target != "window_id":
-            continue
-        if _matches(info, options):
-            result.append(info)
+    if target == "active":
+        hwnd = backend.foreground()
+        candidates = [backend.info(hwnd)] if hwnd is not None else []
+    elif target == "window_id":
+        candidates = [backend.info(options["window_id"])]
+    else:
+        candidates = backend.list()
+    result = [
+        info for info in candidates
+        if info is not None
+        and (info["visible"] or options["include_hidden"] or target == "window_id")
+        and _matches(info, options)
+    ]
     if options["action"] == "list":
         return result
     if len(result) > 1 and options["match"] == "unique":

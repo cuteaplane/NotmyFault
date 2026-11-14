@@ -377,12 +377,26 @@ def test_display_wmi_preserves_chinese_error(monkeypatch):
 
 
 
-def test_create_shortcut_rejects_unrepresentable_working_directory():
-    from notmyfault.plugin_api import PlatformServiceError
+def test_create_shortcut_passes_working_directory(monkeypatch):
     mod = load_plugin("actions", "create_shortcut")
-    with pytest.raises(PlatformServiceError) as error:
-        mod.run_with_context({}, {"working_directory": "C:\\"}, {})
-    assert error.value.kind == "invalid"
+    calls = []
+
+    class Desktop:
+        def create_shortcut(self, target, location, name, arguments="", icon="", working_directory=""):
+            calls.append((target, location, name, arguments, icon, working_directory))
+            return {"shortcut_path": "/tmp/app.desktop"}
+
+    monkeypatch.setattr(mod, "platform", SimpleNamespace(desktop=Desktop()))
+    result = mod.run_with_context({}, {
+        "target_path": "/usr/bin/tool",
+        "location": "start_menu",
+        "name": " 工具 ",
+        "arguments": "--flag",
+        "icon_path": "/tmp/icon.png",
+        "working_directory": "C:\\work",
+    }, {})
+    assert result == {"shortcut_path": "/tmp/app.desktop"}
+    assert calls == [("/usr/bin/tool", "start_menu", "工具", "--flag", "/tmp/icon.png", "C:\\work")]
 
 
 # -------------------------------------------------------------- media_control
@@ -702,6 +716,20 @@ def test_window_control_selection_and_output_contract(monkeypatch, selector, exp
     assert [item["window_id"] for item in result["windows"]] == expected
     assert result["count"] == len(expected)
     assert backend.changed == []
+
+
+def test_window_control_list_targets_skip_redundant_info_calls(monkeypatch):
+    module, backend, meta = window_control(monkeypatch)
+    info_calls = []
+
+    def fail_info(hwnd):
+        info_calls.append(hwnd)
+        raise AssertionError(f"unexpected info call: {hwnd}")
+
+    monkeypatch.setattr(backend, "info", fail_info)
+    result = invoke_action(module.run_with_context, module, meta, {"action": "list", "target": "title", "title": "App"}, {})
+    assert [item["window_id"] for item in result["windows"]] == ["22"]
+    assert info_calls == []
 
 
 def test_window_control_requires_explicit_multiple_match_policy(monkeypatch):
