@@ -142,6 +142,17 @@ async function pickFolder() {
 </template>
 
 <style scoped>
+.field-label > .inspector-lead {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 0 6px;
+  padding: 1px 7px;
+  border-radius: var(--r-full);
+  background: var(--md-surface-c-high);
+  color: var(--md-on-surface-variant);
+  font: var(--ts-label-s);
+  vertical-align: middle;
+}
 .param-advanced { margin-top: var(--space-1); }
 .param-advanced > summary {
   cursor: pointer;

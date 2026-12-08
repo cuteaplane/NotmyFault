@@ -407,7 +407,7 @@ onUnmounted(() => {
 
     <template v-if="activeTab === 'runs'">
       <p v-if="runsError" class="danger-text" role="status">{{ runsError }}，可刷新重试。</p>
-      <div class="run-summary-grid">
+      <div class="run-summary-grid stagger">
         <button class="run-summary-card" :class="{ active: statusFilter === 'all' }" :aria-pressed="statusFilter === 'all'" @click="statusFilter = 'all'">
           <span>最近运行</span><strong>{{ runs.length }}</strong>
         </button>
@@ -465,7 +465,7 @@ onUnmounted(() => {
         <p>{{ runs.length ? '换一个筛选条件或搜索词。' : '规则首次运行后，结果和每一步耗时会显示在这里。' }}</p>
       </div>
 
-      <div v-else class="run-list">
+      <div v-else class="run-list stagger">
         <article v-for="run in filteredRuns" :key="run.run_id" class="run-card" :class="runMeta(run.status).cls">
           <button class="run-card-main" @click="toggleRun(run.run_id)" :aria-expanded="expandedRunId === run.run_id">
             <span class="run-status-icon material-symbols-outlined">{{ runMeta(run.status).icon }}</span>
@@ -475,9 +475,10 @@ onUnmounted(() => {
               <span v-if="runScope(run)" class="run-scope-label">{{ runScope(run) }}</span>
             </span>
             <span class="run-status-label">{{ runMeta(run.status).label }}</span>
-            <span class="material-symbols-outlined run-expand">{{ expandedRunId === run.run_id ? 'expand_less' : 'expand_more' }}</span>
+            <span class="material-symbols-outlined run-expand">expand_more</span>
           </button>
 
+          <Transition name="run-details">
           <div v-if="expandedRunId === run.run_id" class="run-details">
             <div v-if="run.status === 'deferred'" class="run-message deferred">
               <span class="material-symbols-outlined">schedule</span>
@@ -567,6 +568,7 @@ onUnmounted(() => {
               <code>{{ run.run_id }}</code>
             </div>
           </div>
+          </Transition>
         </article>
       </div>
     </template>

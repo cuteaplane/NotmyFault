@@ -1,8 +1,8 @@
 .switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font:var(--ts-label-m);color:var(--md-on-surface-variant)}.switch input{position:absolute;opacity:0;width:0;height:0}
 /* M3 开关：关闭时小圆点，打开时圆点变大并显示勾，按住时再放大一档。 */
 .switch-track{flex:none;width:52px;height:32px;border-radius:var(--r-full);background:var(--md-surface-c-highest);border:2px solid var(--md-outline);position:relative;transition:background-color var(--md-short3) var(--md-standard),border-color var(--md-short3) var(--md-standard)}
-.switch-thumb{position:absolute;top:50%;left:14px;display:grid;place-items:center;width:16px;height:16px;border-radius:var(--r-full);background:var(--md-outline);translate:-50% -50%;box-shadow:0 0 0 0 transparent;transition:left var(--md-short4) var(--md-standard),width var(--md-short4) var(--md-standard),height var(--md-short4) var(--md-standard),background-color var(--md-short3) var(--md-standard),box-shadow var(--md-short3) var(--md-standard)}
-.switch-thumb::after{content:"check";font-family:'Material Symbols Outlined';font-size:16px;line-height:1;color:var(--md-on-primary-container);opacity:0;scale:.4;transition:opacity var(--md-short2) var(--md-standard),scale var(--md-short4) var(--md-standard);-webkit-font-feature-settings:'liga'}
+.switch-thumb{position:absolute;top:50%;left:14px;display:grid;place-items:center;width:16px;height:16px;border-radius:var(--r-full);background:var(--md-outline);translate:-50% -50%;box-shadow:0 0 0 0 transparent;transition:left var(--md-medium1) var(--md-spring-fast),width var(--md-short4) var(--md-spring-fast),height var(--md-short4) var(--md-spring-fast),background-color var(--md-short3) var(--md-standard),box-shadow var(--md-short3) var(--md-standard)}
+.switch-thumb::after{content:"check";font-family:'Material Symbols Outlined';font-size:16px;line-height:1;color:var(--md-on-primary-container);opacity:0;scale:.4;transition:opacity var(--md-short2) var(--md-standard),scale var(--md-medium1) var(--md-spring-fast);-webkit-font-feature-settings:'liga'}
 .switch:hover .switch-thumb{box-shadow:0 0 0 8px color-mix(in srgb,var(--md-on-surface) 8%,transparent)}
 .switch input:checked+.switch-track{background:var(--md-primary);border-color:var(--md-primary)}
 .switch input:checked+.switch-track .switch-thumb{left:34px;width:24px;height:24px;background:var(--md-on-primary)}
@@ -78,7 +78,8 @@
 .run-card.failed .run-status-label{background:var(--md-error-container);color:var(--md-on-error-container)}
 .run-card.cancelled .run-status-label{background:var(--md-surface-c-high);color:var(--md-on-surface-variant)}
 .run-card.running .run-status-label,.run-card.deferred .run-status-label{background:color-mix(in srgb,var(--md-warn) 18%,var(--md-surface-c-high));color:var(--md-warn)}
-.run-expand{font-size:22px;color:var(--md-on-surface-variant)}
+.run-expand{font-size:22px;color:var(--md-on-surface-variant);transition:transform var(--md-medium1) var(--md-spring-spatial)}
+.run-card-main[aria-expanded="true"] .run-expand{transform:rotate(180deg)}
 .run-details{display:flex;flex-direction:column;gap:16px;padding:0 20px 18px 61px;border-top:1px solid var(--md-outline-variant)}
 .run-message{display:flex;align-items:flex-start;gap:8px;margin-top:16px;padding:11px 13px;border-radius:var(--r-sm);font:var(--ts-body-s)}
 .run-message .material-symbols-outlined{font-size:19px;flex-shrink:0}

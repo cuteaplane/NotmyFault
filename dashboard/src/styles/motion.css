@@ -1,84 +1,435 @@
-.page-enter-active{transition:opacity .22s ease-out,transform .22s cubic-bezier(.16,1,.3,1),filter .2s ease-out}
-.page-leave-active{transition:opacity .14s ease-in,transform .14s cubic-bezier(.4,0,1,1),filter .14s ease-in}
-.page-enter-from{opacity:0;transform:translateY(12px) scale(.992);filter:blur(2px)}
-.page-leave-to{opacity:0;transform:translateY(-8px) scale(.995);filter:blur(1px)}
-
-/* 页面内前进后退用 M3 shared axis X：旧内容左移淡出，新内容从右侧 30px 移入。 */
-.rule-route-leave-active,.dialog-stage-leave-active,.settings-detail-leave-active,.plugin-detail-leave-active{transition:opacity 90ms var(--md-standard-accel),transform var(--md-medium2) var(--md-emphasized-accel)}
-.rule-route-leave-to,.dialog-stage-leave-to,.settings-detail-leave-to,.plugin-detail-leave-to{opacity:0;transform:translateX(-30px)}
-.rule-route-enter-active,.dialog-stage-enter-active,.settings-detail-enter-active,.plugin-detail-enter-active{transition:opacity 210ms var(--md-standard-decel) 90ms,transform var(--md-medium2) var(--md-emphasized-decel)}
-.rule-route-enter-from,.dialog-stage-enter-from,.settings-detail-enter-from,.plugin-detail-enter-from{opacity:0;transform:translateX(30px)}
-
-/* 同一层级的分区切换只做 fade through，没有位移。 */
-.content-swap-leave-active,.automation-section-leave-active{transition:opacity 90ms var(--md-standard-accel)}
-.content-swap-leave-to,.automation-section-leave-to{opacity:0}
-.content-swap-enter-active,.automation-section-enter-active{transition:opacity 210ms var(--md-standard-decel),transform var(--md-medium2) var(--md-emphasized-decel)}
-.content-swap-enter-from,.automation-section-enter-from{opacity:0;transform:scale(.96)}
-
-/* 两套编辑器常驻 DOM，切换时只给当前表面播放淡入。 */
-.editor-mode-active{animation:editor-mode-arrive 210ms var(--md-standard-decel)}
-@keyframes editor-mode-arrive{from{opacity:0}to{opacity:1}}
-
-/* 对话框按 M3 的 fade 模式：遮罩淡入，容器从 80% 放大，关闭时只淡出。 */
-.nmf-dialog-enter-active{transition:opacity var(--md-short3) var(--md-standard)}
-.nmf-dialog-leave-active{transition:opacity var(--md-short2) var(--md-standard)}
-.nmf-dialog-enter-active>*{transition:opacity var(--md-short3) var(--md-standard),transform var(--md-medium1) var(--md-emphasized-decel)}
-.nmf-dialog-leave-active>*{transition:opacity var(--md-short2) var(--md-standard)}
-.nmf-dialog-enter-from,.nmf-dialog-leave-to{opacity:0}
-.nmf-dialog-enter-from>*{opacity:0;transform:scale(.8)}
-.nmf-dialog-leave-to>*{opacity:0}
-dialog{animation:nmf-dlg var(--md-medium1) var(--md-emphasized-decel)}
-dialog::backdrop{animation:nmf-bd var(--md-short3) var(--md-standard)}
-@keyframes nmf-dlg{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:none}}
-@keyframes nmf-bd{from{opacity:0}to{opacity:1}}
-
-/* 主题切换时主要表面跟着换色。 */
-.nav-rail,.app-main,.chip,.text-field,.select{
-  transition:background-color var(--md-medium1) var(--md-standard),color var(--md-medium1) var(--md-standard),border-color var(--md-medium1) var(--md-standard)
+:root {
+  interpolate-size: allow-keywords;
 }
 
-.stat-card,.card,.rule-card,.plugin-card,.status-hero{
-  transition:box-shadow var(--md-short3) var(--md-standard),background-color var(--md-short3) var(--md-standard),border-color var(--md-short3) var(--md-standard)
-}
-.plugin-card:hover{border-color:color-mix(in srgb,var(--md-primary) 46%,var(--md-outline-variant));background:var(--md-surface-c)}
-
-/* 按钮悬停使用 8% 状态层，按下由水波纹表示。 */
-.btn{transition:box-shadow var(--md-short3) var(--md-standard),background-color var(--md-short3) var(--md-standard),color var(--md-short3) var(--md-standard)}
-.btn::after{content:'';position:absolute;inset:0;background:currentColor;opacity:0;transition:opacity var(--md-short3) var(--md-standard);pointer-events:none;border-radius:inherit}
-.btn:hover::after{opacity:var(--st-hover)}
-
-.nav-item{transition:color var(--md-short3) var(--md-standard)}
-
-.status-dot.running{animation:nmf-pulse 2.4s ease-in-out infinite}
-@keyframes nmf-pulse{
-  0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--md-success) 45%,transparent)}
-  50%{box-shadow:0 0 0 10px transparent}
+/* 顶层导航按 M3 Shared Axis Y 顺着导航栏移动方向切换 */
+.page-down-enter-active,
+.page-up-enter-active,
+.page-enter-active {
+  transition: opacity 230ms var(--md-standard-decel), transform 280ms var(--md-emphasized-decel);
 }
 
-.text-field,.select{transition:border-color var(--md-short3) var(--md-standard),box-shadow var(--md-short3) var(--md-standard)}
+.page-down-leave-active,
+.page-up-leave-active,
+.page-leave-active {
+  transition: opacity 110ms var(--md-standard-accel), transform 130ms var(--md-emphasized-accel);
+}
 
-/* 提示条按 M3 的 fade 模式从 80% 放大淡入。 */
-.snackbar{transition:transform var(--md-short3) var(--md-standard-decel),opacity var(--md-short3) var(--md-standard)}
+.page-down-enter-from,
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(20px) scale(.994);
+}
 
-/* 水波纹从按下的位置扩散，松手后淡出。 */
-.md-ripple{position:absolute;z-index:0;border-radius:50%;background:currentColor;opacity:.1;pointer-events:none;transform:scale(0)}
-:where(.icon-btn,.nav-ind,.canvas-context-menu button,.settings-category-row){position:relative;overflow:hidden}
+.page-down-leave-to,
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-12px) scale(.996);
+}
 
-/* 暗色主题下卡片增加细边框，边缘仍能和背景分开。 */
+.page-up-enter-from {
+  opacity: 0;
+  transform: translateY(-20px) scale(.994);
+}
+
+.page-up-leave-to {
+  opacity: 0;
+  transform: translateY(12px) scale(.996);
+}
+
+/* 设置分类上下切换用 M3 Shared Axis Y */
+.settings-down-leave-active,
+.settings-up-leave-active {
+  transition: opacity 90ms var(--md-standard-accel), transform 130ms var(--md-emphasized-accel);
+}
+
+.settings-down-enter-active,
+.settings-up-enter-active {
+  transition: opacity 210ms var(--md-standard-decel) 40ms, transform 260ms var(--md-emphasized-decel);
+}
+
+.settings-down-enter-from {
+  opacity: 0;
+  transform: translateY(18px);
+}
+
+.settings-down-leave-to {
+  opacity: 0;
+  transform: translateY(-12px);
+}
+
+.settings-up-enter-from {
+  opacity: 0;
+  transform: translateY(-18px);
+}
+
+.settings-up-leave-to {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+/* 页面内前进后退用 M3 Shared Axis X */
+.rule-route-leave-active,
+.dialog-stage-leave-active,
+.settings-detail-leave-active,
+.plugin-detail-leave-active {
+  transition: opacity 90ms var(--md-standard-accel), transform var(--md-medium2) var(--md-emphasized-accel);
+}
+
+.rule-route-leave-to,
+.dialog-stage-leave-to,
+.settings-detail-leave-to,
+.plugin-detail-leave-to {
+  opacity: 0;
+  transform: translateX(-26px);
+}
+
+.rule-route-enter-active,
+.dialog-stage-enter-active,
+.settings-detail-enter-active,
+.plugin-detail-enter-active {
+  transition: opacity 210ms var(--md-standard-decel) 60ms, transform var(--md-medium2) var(--md-emphasized-decel);
+}
+
+.rule-route-enter-from,
+.dialog-stage-enter-from,
+.settings-detail-enter-from,
+.plugin-detail-enter-from {
+  opacity: 0;
+  transform: translateX(26px);
+}
+
+/* 同一层级的分区切换使用 M3 Fade Through */
+.content-swap-leave-active,
+.automation-section-leave-active {
+  transition: opacity 90ms var(--md-standard-accel);
+}
+
+.content-swap-leave-to,
+.automation-section-leave-to {
+  opacity: 0;
+}
+
+.content-swap-enter-active,
+.automation-section-enter-active {
+  transition: opacity 210ms var(--md-standard-decel), transform var(--md-medium2) var(--md-emphasized-decel);
+}
+
+.content-swap-enter-from,
+.automation-section-enter-from {
+  opacity: 0;
+  transform: scale(.97);
+}
+
+/* 创建面板与运行详情展开收起 */
+.create-panel-enter-active,
+.run-details-enter-active {
+  transition: opacity 200ms var(--md-standard-decel), transform 240ms var(--md-emphasized-decel);
+}
+
+.create-panel-leave-active,
+.run-details-leave-active {
+  transition: opacity 130ms var(--md-standard-accel), transform 150ms var(--md-emphasized-accel);
+}
+
+.create-panel-enter-from,
+.create-panel-leave-to,
+.run-details-enter-from,
+.run-details-leave-to {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+/* 原生 <details> 折叠面板平滑展开与箭头旋转 */
+.settings-capability-report::details-content,
+.security-permissions::details-content,
+.security-details::details-content,
+.run-condition-results::details-content {
+  block-size: 0;
+  overflow: clip;
+  opacity: 0;
+  transition:
+    block-size 240ms var(--md-emphasized),
+    opacity 180ms var(--md-standard),
+    content-visibility 240ms;
+  transition-behavior: allow-discrete;
+}
+
+.settings-capability-report[open]::details-content,
+.security-permissions[open]::details-content,
+.security-details[open]::details-content,
+.run-condition-results[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+.settings-capability-report > summary .settings-chevron,
+.security-permissions > summary > .material-symbols-outlined:last-child {
+  transition: transform var(--md-medium1) var(--md-spring-spatial);
+}
+
+.settings-capability-report[open] > summary .settings-chevron {
+  transform: rotate(180deg);
+}
+
+/* 两套编辑器常驻 DOM，切换时只给当前表面播放淡入 */
+.editor-mode-active {
+  animation: editor-mode-arrive 210ms var(--md-standard-decel);
+}
+
+@keyframes editor-mode-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 对话框按 M3 的容器缩放 + 遮罩淡入 */
+.nmf-dialog-enter-active {
+  transition: opacity var(--md-short3) var(--md-standard);
+}
+
+.nmf-dialog-leave-active {
+  transition: opacity var(--md-short2) var(--md-standard);
+}
+
+.nmf-dialog-enter-active > * {
+  transition: opacity var(--md-short3) var(--md-standard), transform var(--md-medium2) var(--md-spring-spatial);
+}
+
+.nmf-dialog-leave-active > * {
+  transition: opacity var(--md-short2) var(--md-standard), transform var(--md-short3) var(--md-standard-accel);
+}
+
+.nmf-dialog-enter-from,
+.nmf-dialog-leave-to {
+  opacity: 0;
+}
+
+.nmf-dialog-enter-from > * {
+  opacity: 0;
+  transform: scale(.86) translateY(8px);
+}
+
+.nmf-dialog-leave-to > * {
+  opacity: 0;
+  transform: scale(.96);
+}
+
+dialog {
+  animation: nmf-dlg var(--md-medium2) var(--md-spring-spatial);
+}
+
+dialog::backdrop {
+  animation: nmf-bd var(--md-short3) var(--md-standard);
+}
+
+@keyframes nmf-dlg {
+  from { opacity: 0; transform: scale(.86) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes nmf-bd {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 主题切换时主要表面跟着换色 */
+.nav-rail,
+.app-main,
+.chip,
+.text-field,
+.select {
+  transition:
+    background-color var(--md-medium1) var(--md-standard),
+    color var(--md-medium1) var(--md-standard),
+    border-color var(--md-medium1) var(--md-standard);
+}
+
+.stat-card,
+.card,
+.rule-card,
+.status-hero {
+  transition:
+    box-shadow var(--md-short3) var(--md-standard),
+    background-color var(--md-short3) var(--md-standard),
+    border-color var(--md-short3) var(--md-standard);
+}
+
+/* 按钮与可点卡片的按压弹性反馈 + 水波纹宿主 */
+.btn {
+  transition:
+    transform var(--md-short4) var(--md-spring-fast),
+    border-radius var(--md-short4) var(--md-standard),
+    box-shadow var(--md-short3) var(--md-standard),
+    background-color var(--md-short3) var(--md-standard),
+    color var(--md-short3) var(--md-standard);
+}
+
+.btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity var(--md-short3) var(--md-standard);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.btn:hover::after {
+  opacity: var(--st-hover);
+}
+
+.btn:not(:disabled):active {
+  transform: scale(.96);
+  border-radius: 14px;
+}
+
+.icon-btn {
+  transition:
+    transform var(--md-short4) var(--md-spring-fast),
+    border-radius var(--md-short4) var(--md-standard),
+    box-shadow var(--md-short2) var(--md-standard),
+    background-color var(--md-short3) var(--md-standard);
+}
+
+.icon-btn:not(:disabled):active {
+  transform: scale(.92);
+  border-radius: 14px;
+}
+
+.nav-item {
+  transition: color var(--md-short3) var(--md-standard), transform var(--md-short4) var(--md-spring-fast);
+}
+
+.nav-item:not(:disabled):active .nav-ind {
+  transform: scale(.93);
+}
+
+.nav-ind {
+  transition:
+    transform var(--md-short4) var(--md-spring-fast),
+    box-shadow var(--md-short3) var(--md-standard);
+}
+
+button.a16-row,
+.plugin-list-row,
+.home-run-row,
+.run-summary-card,
+.automation-template {
+  transition:
+    transform var(--md-short4) var(--md-spring-fast),
+    border-radius var(--md-short4) var(--md-standard),
+    background-color var(--md-short3) var(--md-standard),
+    border-color var(--md-short3) var(--md-standard),
+    box-shadow var(--md-short3) var(--md-standard);
+}
+
+button.a16-row:active,
+.plugin-list-row:active,
+.home-run-row:active,
+.run-summary-card:active,
+.automation-template:not(.unavailable):active {
+  transform: scale(.988);
+}
+
+.status-dot.running {
+  animation: nmf-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes nmf-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-success) 45%, transparent); }
+  50% { box-shadow: 0 0 0 10px transparent; }
+}
+
+.text-field,
+.select {
+  transition: border-color var(--md-short3) var(--md-standard), box-shadow var(--md-short3) var(--md-standard);
+}
+
+/* 提示条按 M3 的 fade 模式从 80% 放大淡入 */
+.snackbar {
+  transition: transform var(--md-short3) var(--md-standard-decel), opacity var(--md-short3) var(--md-standard);
+}
+
+/* 水波纹从按下的位置扩散，松手后淡出 */
+.md-ripple {
+  position: absolute;
+  z-index: 0;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .1;
+  pointer-events: none;
+  transform: scale(0);
+}
+
+:where(
+  .icon-btn,
+  .nav-ind,
+  .canvas-context-menu button,
+  .settings-category-row,
+  button.a16-row,
+  .plugin-list-row,
+  .rule-library-row-main,
+  .home-run-row,
+  .run-summary-card,
+  .run-card-main,
+  .automation-template
+) {
+  position: relative;
+  overflow: hidden;
+}
+
+/* 暗色主题下卡片增加细边框，边缘仍能和背景分开 */
 :root[data-theme="dark"] .stat-card,
 :root[data-theme="dark"] .card,
-:root[data-theme="dark"] .rule-card,
-:root[data-theme="dark"] .plugin-card{
-  border:1px solid color-mix(in srgb,var(--md-surface-c-highest) 50%,transparent)
+:root[data-theme="dark"] .rule-card {
+  border: 1px solid color-mix(in srgb, var(--md-surface-c-highest) 50%, transparent);
 }
 
-/* 系统要求减少动画时，所有时长缩到 1ms，组件仍能正常切换状态。 */
-@media(prefers-reduced-motion:reduce){
-  :root{
-    --md-short2:1ms;--md-short3:1ms;--md-short4:1ms;--md-medium1:1ms;--md-medium2:1ms;--md-medium4:1ms;--md-long2:1ms
+/* 系统要求减少动画时，所有时长缩到 1ms，组件仍能正常切换状态 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --md-short2: 1ms;
+    --md-short3: 1ms;
+    --md-short4: 1ms;
+    --md-medium1: 1ms;
+    --md-medium2: 1ms;
+    --md-medium4: 1ms;
+    --md-long2: 1ms;
   }
-  .rule-route-leave-active,.rule-route-enter-active,.dialog-stage-leave-active,.dialog-stage-enter-active,
-  .settings-detail-leave-active,.settings-detail-enter-active,.plugin-detail-leave-active,.plugin-detail-enter-active,
-  .content-swap-leave-active,.content-swap-enter-active,.automation-section-leave-active,.automation-section-enter-active{transition-duration:1ms;transition-delay:0s}
-  .editor-mode-active,.md-ripple{animation:none}
+  .page-down-enter-active,
+  .page-down-leave-active,
+  .page-up-enter-active,
+  .page-up-leave-active,
+  .settings-down-enter-active,
+  .settings-down-leave-active,
+  .settings-up-enter-active,
+  .settings-up-leave-active,
+  .create-panel-enter-active,
+  .create-panel-leave-active,
+  .run-details-enter-active,
+  .run-details-leave-active,
+  .rule-route-leave-active,
+  .rule-route-enter-active,
+  .dialog-stage-leave-active,
+  .dialog-stage-enter-active,
+  .settings-detail-leave-active,
+  .settings-detail-enter-active,
+  .plugin-detail-leave-active,
+  .plugin-detail-enter-active,
+  .content-swap-leave-active,
+  .content-swap-enter-active,
+  .automation-section-leave-active,
+  .automation-section-enter-active,
+  .settings-capability-report::details-content,
+  .security-permissions::details-content,
+  .security-details::details-content,
+  .run-condition-results::details-content {
+    transition-duration: 1ms;
+    transition-delay: 0s;
+  }
+  .editor-mode-active,
+  .md-ripple {
+    animation: none;
+  }
 }

@@ -146,7 +146,10 @@ function chooseFolder(folder) {
   props.rule.folder = String(folder || '').trim()
   folderPickerOpen.value = false
 }
-const concurrencyMode = computed(() => props.rule.concurrency?.mode || 'single')
+const VALID_CONCURRENCY_MODES = ['parallel', 'single', 'queue', 'replace']
+const concurrencyMode = computed(() => (
+  VALID_CONCURRENCY_MODES.includes(props.rule.concurrency?.mode) ? props.rule.concurrency.mode : 'single'
+))
 function setConcurrencyMode(mode) {
   props.rule.concurrency = { ...(props.rule.concurrency || {}), mode }
 }
@@ -257,6 +260,45 @@ function operate(context) {
 
 const { validationIssues, validationErrorCount, validationWarningCount, checkingRule, checkerError, runRuleCheck } = useRuleValidation(toRef(props, 'rule'))
 
+const checkPanelOpen = ref(false)
+const dismissedSignature = ref('')
+const dismissedPendingCheck = ref(false)
+const checkAnchorRef = ref(null)
+const issueSignature = computed(() => (
+  validationIssues.value.map(item => `${item.severity}:${item.target || ''}:${item.message}`).join('|')
+  + (checkerError.value ? `|err:${checkerError.value}` : '')
+))
+watch([issueSignature, checkingRule], ([next, checking], [prev]) => {
+  if (dismissedPendingCheck.value) {
+    if (!checking) {
+      dismissedSignature.value = next
+      dismissedPendingCheck.value = false
+    }
+  } else if (next !== prev) {
+    dismissedSignature.value = ''
+  }
+})
+const showValidationPopover = computed(() => (
+  checkPanelOpen.value
+  || (!dismissedPendingCheck.value && !!issueSignature.value && issueSignature.value !== dismissedSignature.value)
+))
+function onRuleCheckClick() {
+  checkPanelOpen.value = true
+  dismissedPendingCheck.value = false
+  dismissedSignature.value = ''
+  runRuleCheck()
+}
+function closeValidationPopover() {
+  checkPanelOpen.value = false
+  dismissedSignature.value = issueSignature.value
+  dismissedPendingCheck.value = checkingRule.value
+}
+useWindowListener('pointerdown', event => {
+  if (!showValidationPopover.value) return
+  if (checkAnchorRef.value?.contains(event.target)) return
+  closeValidationPopover()
+})
+
 function focusValidationIssue(issue) {
   if (issue.target === 'name') { startRuleNameEdit(); return }
   nextTick(() => {
@@ -267,7 +309,14 @@ function focusValidationIssue(issue) {
 
 function saveFromEditor(event, run = false) {
   const root = event.currentTarget.closest('.rule-editor-page')
-  if (root && [...root.querySelectorAll('input,textarea,select')].some(control => !control.reportValidity())) return
+  const invalid = root && [...root.querySelectorAll('input,textarea,select')].find(control => control.willValidate && !control.validity.valid)
+  if (invalid) {
+    for (let details = invalid.closest('details'); details; details = details.parentElement?.closest('details')) {
+      details.open = true
+    }
+    invalid.reportValidity()
+    return
+  }
   emit(run ? 'save-run' : 'save')
 }
 
@@ -325,6 +374,7 @@ function onEditorKeydown(event) {
   if (picker.value.open) closePluginPicker()
   else if (folderPickerOpen.value) folderPickerOpen.value = false
   else if (editingRuleName.value) finishRuleNameEdit()
+  else if (showValidationPopover.value) closeValidationPopover()
   else selectedNodeId.value = null
 }
 </script>
@@ -347,57 +397,68 @@ function onEditorKeydown(event) {
           <span class="material-symbols-outlined">folder</span><span v-if="currentFolderName">{{ currentFolderName }}</span>
         </button>
       </div>
+
+      <div class="editor-mode-bar">
+        <div class="rule-editor-actions">
+          <button v-if="aiEnabled" class="icon-btn" :aria-label="aiPanelOpen ? '收起 AI 起草' : '打开 AI 起草'" :class="{ 'ai-panel-active': aiPanelOpen }"
+            :title="aiPanelOpen ? '收起 AI 起草' : '打开 AI 起草'" @click="toggleAiPanel">
+            <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
+          </button>
+          <div class="rule-history-actions" aria-label="草稿历史">
+            <button class="icon-btn" :disabled="!canUndo" aria-label="撤销" title="撤销（Ctrl+Z）" @click="emit('undo')"><span class="material-symbols-outlined" aria-hidden="true">undo</span></button>
+            <button class="icon-btn" :disabled="!canRedo" aria-label="重做" title="重做（Ctrl+Y）" @click="emit('redo')"><span class="material-symbols-outlined" aria-hidden="true">redo</span></button>
+          </div>
+          <div ref="checkAnchorRef" class="rule-check-anchor">
+            <button class="btn btn-text rule-check-btn"
+              :class="{ 'has-error': validationErrorCount, 'has-warning': !validationErrorCount && validationWarningCount, active: showValidationPopover }"
+              :disabled="checkingRule" title="立即检查当前草稿" @click="onRuleCheckClick">
+              <CircularProgress v-if="checkingRule" />
+              <span v-else class="material-symbols-outlined">{{ validationErrorCount ? 'error' : validationWarningCount ? 'warning' : 'fact_check' }}</span>
+              {{ checkingRule ? '检查中…' : '规则检查' }}
+              <span v-if="validationErrorCount" class="rule-check-count">{{ validationErrorCount }}</span>
+              <span v-else-if="validationWarningCount" class="rule-check-count warning">{{ validationWarningCount }}</span>
+            </button>
+            <RuleValidationSummary v-if="showValidationPopover" :validation-issues="validationIssues"
+              :validation-error-count="validationErrorCount" :validation-warning-count="validationWarningCount"
+              :checking-rule="checkingRule" :checker-error="checkerError"
+              @focus-issue="focusValidationIssue" @close="closeValidationPopover" />
+          </div>
+          <button class="btn btn-text danger-text" @click="emit('delete')"><span class="material-symbols-outlined">delete</span>删除</button>
+          <button class="btn btn-outlined rule-test-btn" :disabled="validationErrorCount || testing"
+            title="保存当前修改，并真实执行一次规则中的动作" @click="saveFromEditor($event, true)">
+            <CircularProgress v-if="testing" />
+            <span v-else class="material-symbols-outlined">experiment</span>
+            {{ testing ? '测试中…' : '测试规则' }}
+          </button>
+          <button class="btn btn-filled" :disabled="validationErrorCount || !dirty" @click="saveFromEditor($event)"><span class="material-symbols-outlined">save</span>保存规则</button>
+        </div>
+      </div>
     </header>
 
-    <div class="editor-mode-bar">
-      <div class="rule-editor-actions">
-        <button v-if="aiEnabled" class="icon-btn" :aria-label="aiPanelOpen ? '收起 AI 起草' : '打开 AI 起草'" :class="{ 'ai-panel-active': aiPanelOpen }"
-          :title="aiPanelOpen ? '收起 AI 起草' : '打开 AI 起草'" @click="toggleAiPanel">
-          <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
-        </button>
-        <div class="rule-history-actions" aria-label="草稿历史">
-          <button class="icon-btn" :disabled="!canUndo" aria-label="撤销" title="撤销（Ctrl+Z）" @click="emit('undo')"><span class="material-symbols-outlined" aria-hidden="true">undo</span></button>
-          <button class="icon-btn" :disabled="!canRedo" aria-label="重做" title="重做（Ctrl+Y）" @click="emit('redo')"><span class="material-symbols-outlined" aria-hidden="true">redo</span></button>
-        </div>
-        <button class="btn btn-text rule-check-btn" :disabled="checkingRule" title="立即检查当前草稿" @click="runRuleCheck">
-          <CircularProgress v-if="checkingRule" />
-          <span v-else class="material-symbols-outlined">fact_check</span>
-          {{ checkingRule ? '检查中…' : '规则检查' }}
-          <span v-if="validationErrorCount" class="rule-check-count">{{ validationErrorCount }}</span>
-        </button>
-        <button class="btn btn-text danger-text" @click="emit('delete')"><span class="material-symbols-outlined">delete</span>删除</button>
-        <button class="btn btn-outlined rule-test-btn" :disabled="validationErrorCount || testing"
-          title="保存当前修改，并真实执行一次规则中的动作" @click="saveFromEditor($event, true)">
-          <CircularProgress v-if="testing" />
-          <span v-else class="material-symbols-outlined">experiment</span>
-          {{ testing ? '测试中…' : '测试规则' }}
-        </button>
-        <button class="btn btn-filled" :disabled="validationErrorCount || !dirty" @click="saveFromEditor($event)"><span class="material-symbols-outlined">save</span>保存规则</button>
-      </div>
-    </div>
-
-    <Transition name="status-strip">
-      <div v-if="dirty" class="draft-change-strip" aria-live="polite">
-        <span class="material-symbols-outlined">difference</span>
-        <b>未保存</b>
-        <div class="draft-change-items">
-          <span v-for="item in changeSummary" :key="item">{{ item }}</span>
-        </div>
-        <small>保存后应用</small>
-      </div>
-    </Transition>
-
     <div class="rule-definition-bar">
-    <VariablesEditor :rule="rule" />
-    <label class="field rule-concurrency-field"><span class="field-label">重复触发</span>
-      <select class="select" :value="concurrencyMode" @change="setConcurrencyMode($event.target.value)">
-        <option value="parallel">同时运行</option>
-        <option value="single">运行中忽略新触发（默认）</option>
-        <option value="queue">排队依次执行</option>
-        <option value="replace">取消旧的执行最新的</option>
-      </select>
-    </label>
+      <div class="rule-definition-controls">
+        <VariablesEditor :rule="rule" />
+        <label class="field rule-concurrency-field"><span class="field-label">重复触发</span>
+          <select class="select" :value="concurrencyMode" @change="setConcurrencyMode($event.target.value)">
+            <option value="parallel">同时运行</option>
+            <option value="single">运行中忽略新触发（默认）</option>
+            <option value="queue">排队依次执行</option>
+            <option value="replace">取消旧的执行最新的</option>
+          </select>
+        </label>
+      </div>
+      <Transition name="status-strip">
+        <div v-if="dirty" class="draft-change-strip" aria-live="polite">
+          <span class="material-symbols-outlined">difference</span>
+          <b>未保存</b>
+          <div class="draft-change-items">
+            <span v-for="item in changeSummary" :key="item">{{ item }}</span>
+          </div>
+          <small>保存后应用</small>
+        </div>
+      </Transition>
     </div>
+
     <div class="rule-editor-main-grid">
     <div class="editor-canvas-column">
     <RuleCanvas ref="canvasRef" :rule="rule" v-model:selected-node-id="selectedNodeId" @select-node="selectNode" @delete-node="deleteCanvasNode" @operation="operate">
@@ -405,10 +466,6 @@ function onEditorKeydown(event) {
         <WorkflowNodeInspector v-if="selectedGraphNode" ref="inspectorRef" :rule="rule" :node="selectedGraphNode" @select-node="selectNode" @toggle-group="id => canvasRef.toggleGroup(id)" @pick="graphPicker" @operation="operate" />
       </template>
     </RuleCanvas>
-
-    <RuleValidationSummary :validation-issues="validationIssues" :validation-error-count="validationErrorCount"
-      :validation-warning-count="validationWarningCount" :checking-rule="checkingRule" :checker-error="checkerError"
-      @focus-issue="focusValidationIssue" />
     </div>
 
     <Transition name="ai-panel-slide">

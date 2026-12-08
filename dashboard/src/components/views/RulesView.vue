@@ -842,6 +842,7 @@ onActivated(consumePendingNavigation)
       <div class="automation-welcome-path"><span>触发条件</span><span class="material-symbols-outlined">arrow_forward</span><span>执行动作</span><span class="material-symbols-outlined">arrow_forward</span><span>查看结果</span></div>
       <button class="btn btn-tonal" @click="openQuickCreate">选择触发条件和动作</button>
     </section>
+    <Transition name="create-panel">
     <section v-if="createPanelVisible" class="automation-create-panel">
       <header class="automation-create-head">
         <div>
@@ -856,7 +857,7 @@ onActivated(consumePendingNavigation)
           <button v-if="store.configData.rules.length" class="icon-btn" aria-label="收起创建区" title="收起创建区" @click="showCreatePanel = false"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
         </div>
       </header>
-      <div class="automation-template-grid">
+      <div class="automation-template-grid stagger">
         <button v-for="t in templates" :key="t.id" class="automation-template" :class="{ unavailable: !t.availability.available }" @click="addTemplate(t)">
           <span class="automation-template-icon material-symbols-outlined">{{ t.icon }}</span>
           <span class="automation-template-copy">
@@ -868,7 +869,8 @@ onActivated(consumePendingNavigation)
         </button>
       </div>
     </section>
-    <div v-if="store.configData.rules.length" class="rules-folders">
+    </Transition>
+    <div v-if="store.configData.rules.length" class="rules-folders stagger">
       <div class="automation-list-toolbar"><h3 class="automation-list-title">已保存的自动化 <small>{{ matchingRules.length }} / {{ store.configData.rules.length }}</small></h3>
         <label class="automation-search"><span class="material-symbols-outlined" aria-hidden="true">search</span><input v-model="ruleQuery" type="search" aria-label="搜索自动化" placeholder="搜索名称、文件夹或插件"><button v-if="ruleQuery" class="icon-btn" aria-label="清空自动化搜索" @click="ruleQuery = ''"><span class="material-symbols-outlined" aria-hidden="true">close</span></button></label>
       </div>

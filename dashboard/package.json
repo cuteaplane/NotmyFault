@@ -9,14 +9,15 @@
     "test": "vite build && node tests/mount.mjs && node tests/macro-page.mjs && node tests/workflow-conditions.mjs && node tests/workflow-groups.mjs && node tests/workflow-layout.mjs && node tests/canvas-interaction.mjs"
   },
   "dependencies": {
-    "markdown-it": "^15.0.0",
-    "vue": "^3.5.13"
+    "markdown-it": "^15.0.3",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-vue": "^5.2.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "esbuild": "^0.28.2",
     "jsdom": "^25.0.1",
-    "tailwindcss": "^4.3.3",
-    "vite": "^6.0.7"
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.2"
   }
 }

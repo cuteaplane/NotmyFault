@@ -6,7 +6,12 @@ import { apiRead, apiWrite, loadPlugins, getSchema } from '../../lib/api'
 import { snackbar } from '../../lib/notify'
 import { alertDialog, confirmDialog } from '../../lib/dialog'
 import { useEngineControl } from '../../composables/useEngineControl'
-import { permissionLabels } from '../../lib/permissions'
+import {
+  permissionLabels,
+  permissionDescriptions,
+  permissionClasses,
+  permissionIcons,
+} from '../../lib/permissions'
 import BaseDialog from '../BaseDialog.vue'
 import SegmentedTabs from '../SegmentedTabs.vue'
 
@@ -177,30 +182,44 @@ function storeTypeLabel(store) {
 const sessionErrorNotice = computed(() => {
   const runtime = pluginRuntime.value
   if (!runtime) {
-    return { title: '还没有读到加载结果', detail: '刷新后显示本次引擎会话的插件检查结果。' }
+    return {
+      tone: 'neutral',
+      icon: 'info',
+      title: '还没有读到加载结果',
+      detail: '刷新后显示本次引擎会话的插件检查结果。',
+    }
   }
   if (runtime.diagnostics_available === false) {
     return runtime.diagnostics_error
       ? {
+          tone: 'error',
+          icon: 'error',
           title: '插件错误读取失败',
           detail: `读取本次会话的插件错误时出错（${runtime.diagnostics_error}），这不表示没有错误。`,
         }
       : {
+          tone: 'neutral',
+          icon: 'info',
           title: '引擎未运行，加载结果未确认',
           detail: '下面只是扫描到的插件；引擎启动后才能确认它们是否真的加载成功。',
         }
   }
   if (runtime.engine_state !== 'running' && runtime.engine_state !== 'starting') {
     // 引擎停止时对象会留在运行时里，它的错误属于上一次会话
+    const hasErrors = sessionErrors.value.length > 0
     return {
+      tone: hasErrors ? 'error' : 'neutral',
+      icon: hasErrors ? 'error' : 'info',
       title: '引擎未运行，加载结果未确认',
-      detail: sessionErrors.value.length
+      detail: hasErrors
         ? `下面是上一次引擎会话留下的 ${sessionErrors.value.length} 条插件错误，重启后以新会话为准。`
         : '下面只是扫描到的插件；引擎启动后才能确认它们是否真的加载成功。',
     }
   }
   if (!sessionErrors.value.length) return null
   return {
+    tone: 'error',
+    icon: 'error',
     title: `本次引擎会话有 ${sessionErrors.value.length} 条插件错误`,
     detail: '这些记录来自引擎加载过程；目录里没有对应条目时不会为它创建插件。',
   }
@@ -216,6 +235,29 @@ const selectedProblemDetail = computed(() => {
 function permissionLabel(permission) {
   return permissionLabels[permission] || permission
 }
+
+function permissionDescription(permission) {
+  return permissionDescriptions[permission]
+    || (permission in permissionLabels ? '' : '未在权限注册表中声明的自定义权限')
+}
+
+function permissionIcon(permission) {
+  return permissionIcons[permission] || 'gpp_maybe'
+}
+
+function permissionClass(permission) {
+  return permissionClasses[permission] || 'chip-unknown'
+}
+
+watch(filteredPlugins, list => {
+  const focusedSearch = query.value === focusedPluginId.value && typeFilter.value === focusedPluginKind.value
+    && originTab.value === (focusedPlugin.value?.origin || 'user')
+  if (focusedSearch && (focusedPluginMissing.value || focusedPluginUnsupported.value)) return
+  if (list.some(plugin => `${plugin.kind}:${plugin.id}` === selectedPluginKey.value)) return
+  const first = list[0]
+  const compact = window.matchMedia?.('(max-width: 1100px)')?.matches
+  selectedPluginKey.value = first && !compact ? `${first.kind}:${first.id}` : ''
+}, { immediate: true })
 
 async function openPlugin(plugin) {
   selectedPluginKey.value = `${plugin.kind}:${plugin.id}`
@@ -462,8 +504,8 @@ onUnmounted(() => clearTimeout(refreshTimer))
           <button class="btn btn-text" @click="refresh()">重试</button>
         </div>
 
-        <div v-if="sessionErrorNotice" class="plugin-session-errors">
-          <span class="material-symbols-outlined">error</span>
+        <div v-if="sessionErrorNotice" class="plugin-session-errors" :class="{ 'is-neutral': sessionErrorNotice.tone === 'neutral' }">
+          <span class="material-symbols-outlined">{{ sessionErrorNotice.icon }}</span>
           <div class="plugin-session-errors-copy">
             <b>{{ sessionErrorNotice.title }}</b>
             <p>{{ sessionErrorNotice.detail }}</p>
@@ -506,7 +548,7 @@ onUnmounted(() => clearTimeout(refreshTimer))
               <p>{{ query.trim() || typeFilter !== 'all' ? '可以清除搜索或调整类型筛选。' : originTab === 'user' ? '安装 .nmfp 插件后会显示在这里。' : '启动引擎后刷新插件列表。' }}</p>
               <button v-if="query || typeFilter !== 'all'" class="btn btn-text" @click="query = ''; typeFilter = 'all'">清空筛选</button>
             </div>
-            <div v-else class="plugin-list-shell">
+            <div v-else class="plugin-list-shell stagger">
               <article v-for="plugin in filteredPlugins" :key="plugin.kind + ':' + plugin.id"
                 class="plugin-list-row" :class="{
                   focused: focusedPluginId === plugin.id && focusedPluginKind === plugin.kind,
@@ -547,7 +589,11 @@ onUnmounted(() => clearTimeout(refreshTimer))
           </span>
           <div class="plugin-detail-identity">
             <h2>{{ selectedPlugin.meta.name || selectedPlugin.id }}</h2>
-            <p>{{ pluginKindLabel(selectedPlugin.kind) }} · v{{ pluginVersion(selectedPlugin.meta) }}</p>
+            <div class="plugin-detail-badges">
+              <span class="plugin-meta-pill" :class="selectedPlugin.kind === 'triggers' ? 'is-trigger' : 'is-action'">{{ pluginKindLabel(selectedPlugin.kind) }}</span>
+              <span class="plugin-meta-pill">v{{ pluginVersion(selectedPlugin.meta) }}</span>
+              <span class="plugin-meta-pill">{{ pluginOriginLabel(selectedPlugin.origin) }}</span>
+            </div>
             <span>{{ selectedPlugin.meta.description || '没有插件说明' }}</span>
           </div>
           <button v-if="selectedPlugin.origin === 'user' && !selectedPlugin.meta._unidentified" type="button" class="btn btn-outlined plugin-uninstall-button" @click="uninstallPlugin(selectedPlugin)">
@@ -573,7 +619,11 @@ onUnmounted(() => clearTimeout(refreshTimer))
             </label>
             <div class="plugin-detail-row">
               <span>当前状态</span>
-              <strong :class="{ error: selectedPlugin.meta._error || !pluginIsAvailable(selectedPlugin.meta) }">{{ pluginStatus(selectedPlugin.meta) || '已启用' }}</strong>
+              <strong class="plugin-state-pill" :class="{
+                error: selectedPlugin.meta._error || pluginCheckFailure(selectedPlugin.meta) || !pluginIsAvailable(selectedPlugin.meta),
+                muted: selectedPlugin.meta.enabled === false,
+                active: !pluginStatus(selectedPlugin.meta),
+              }">{{ pluginStatus(selectedPlugin.meta) || '已启用' }}</strong>
             </div>
           </div>
         </section>
@@ -581,11 +631,28 @@ onUnmounted(() => clearTimeout(refreshTimer))
         <section class="plugin-detail-section">
           <h3>权限</h3>
           <div class="plugin-detail-group">
-            <div v-for="permission in selectedPlugin.meta.permissions || []" :key="permission" class="plugin-detail-row">
-              <span>{{ permissionLabel(permission) }}</span>
+            <div v-for="permission in selectedPlugin.meta.permissions || []" :key="permission" class="plugin-detail-row plugin-perm-row">
+              <div class="plugin-perm-main">
+                <span class="plugin-perm-icon" :class="permissionClass(permission)">
+                  <span class="material-symbols-outlined">{{ permissionIcon(permission) }}</span>
+                </span>
+                <div class="plugin-perm-copy">
+                  <b>{{ permissionLabel(permission) }}</b>
+                  <small v-if="permissionDescription(permission)">{{ permissionDescription(permission) }}</small>
+                </div>
+              </div>
+              <code class="plugin-perm-code" :class="permissionClass(permission)">{{ permission }}</code>
             </div>
-            <div v-if="!(selectedPlugin.meta.permissions || []).length" class="plugin-detail-row">
-              <span>无特殊权限</span>
+            <div v-if="!(selectedPlugin.meta.permissions || []).length" class="plugin-detail-row plugin-perm-row is-empty">
+              <div class="plugin-perm-main">
+                <span class="plugin-perm-icon chip-clean">
+                  <span class="material-symbols-outlined">verified_user</span>
+                </span>
+                <div class="plugin-perm-copy">
+                  <b>无特殊权限</b>
+                  <small>仅使用自动化引擎的基础运行环境</small>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -593,9 +660,15 @@ onUnmounted(() => clearTimeout(refreshTimer))
         <section class="plugin-detail-section">
           <h3>插件信息</h3>
           <div class="plugin-detail-group">
-            <div class="plugin-detail-row"><span>插件 ID</span><strong>{{ selectedPlugin.id }}</strong></div>
-            <div class="plugin-detail-row"><span>包名</span><strong>{{ selectedPlugin.meta.package_name || '—' }}</strong></div>
-            <div class="plugin-detail-row"><span>版本</span><strong>{{ pluginVersion(selectedPlugin.meta) }}</strong></div>
+            <div class="plugin-detail-row"><span>插件 ID</span><strong><code class="plugin-info-code">{{ selectedPlugin.id }}</code></strong></div>
+            <div class="plugin-detail-row">
+              <span>包名</span>
+              <strong>
+                <code v-if="selectedPlugin.meta.package_name" class="plugin-info-code">{{ selectedPlugin.meta.package_name }}</code>
+                <template v-else>—</template>
+              </strong>
+            </div>
+            <div class="plugin-detail-row"><span>版本</span><strong>v{{ pluginVersion(selectedPlugin.meta) }}</strong></div>
             <div class="plugin-detail-row"><span>类型</span><strong>{{ pluginKindLabel(selectedPlugin.kind) }}</strong></div>
             <div class="plugin-detail-row"><span>来源</span><strong>{{ pluginOriginLabel(selectedPlugin.origin) }}</strong></div>
           </div>
@@ -783,8 +856,8 @@ onUnmounted(() => clearTimeout(refreshTimer))
     <BaseDialog :open="showKey" @close="cancelKey">
       <div v-if="showKey" class="install-dialog">
         <span class="material-symbols-outlined dialog-ico">key</span>
-        <h3 class="dialog-title">NotmyFault 安装密钥</h3>
-        <p class="dialog-sub">安装 NotmyFault 时输入的密钥</p>
+        <h3 class="dialog-title">本地签名私钥</h3>
+        <p class="dialog-sub">输入本地签名私钥密码；Linux 安装包可用 notmyfault init-keys 创建</p>
         <input type="password" v-model="signingPassword" class="text-field w-full text-center" placeholder="输入私钥密码">
         <div class="dialog-actions">
           <button class="btn btn-text" @click="cancelKey">取消</button>

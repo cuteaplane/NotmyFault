@@ -5,7 +5,7 @@
 .about-intro{
   display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:20px;
   padding:32px 34px;border-bottom:1px solid var(--md-outline-variant);
-  background:linear-gradient(120deg,var(--md-primary-container),color-mix(in srgb,var(--md-primary-container) 36%,var(--md-surface-c-lowest)))
+  background:var(--md-primary-container)
 }
 .about-brand{display:flex;align-items:center;gap:18px}
 .about-brand-mark{

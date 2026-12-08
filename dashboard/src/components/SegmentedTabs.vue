@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   modelValue: { type: String, required: true },
   options: { type: Array, required: true },
   label: { type: String, required: true },
@@ -7,10 +9,12 @@ defineProps({
   block: Boolean,
 })
 const emit = defineEmits(['update:modelValue'])
+const activeIndex = computed(() => Math.max(0, props.options.findIndex(option => option.value === props.modelValue)))
 </script>
 
 <template>
-  <div class="seg" :class="{ 'seg-block': block }" :role="role" :aria-label="label">
+  <div class="seg" :class="{ 'seg-block': block }" :role="role" :aria-label="label"
+    :style="{ '--seg-count': options.length, '--seg-index': activeIndex }">
     <button v-for="option in options" :key="option.value" type="button" class="seg-item" :class="{ active: option.value === modelValue }"
       :role="role === 'tablist' ? 'tab' : undefined"
       :aria-selected="role === 'tablist' ? option.value === modelValue : undefined"

@@ -1,5 +1,5 @@
 // M3 水波纹：在按下的位置生成一个圆，扩散到盖住整个控件，松手后淡出。
-const SELECTOR = '.btn, .icon-btn, .seg-item, .nav-item, .canvas-context-menu button, .settings-category-row'
+const SELECTOR = '.btn, .icon-btn, .seg-item, .nav-item, .canvas-context-menu button, .settings-category-row, button.a16-row, .plugin-list-row, .rule-library-row-main, .home-run-row, .run-summary-card, .run-card-main, .automation-template'
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
 function rippleHost(target) {

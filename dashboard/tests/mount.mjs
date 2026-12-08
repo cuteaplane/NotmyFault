@@ -86,6 +86,7 @@ let savedRulesPayload = null
 let requireAdminRulePassword = false
 const adminRulePasswordAttempts = []
 const saveConfigCalls = []
+let nextRuleValidation = null
 let requireEarlyApproval = false
 const earlyApprovalAttempts = []
 const aiDraftCalls = []
@@ -117,6 +118,8 @@ let failAIDraftingRead = false
 let mockAiApiKeyStatus = 'none'
 let mockBluetoothInstalled = false
 let mockResidentOnClose = true
+let mockPlatformService = { supported:false }
+let requestPlatformInstallation = null
 let mockDashboardSettingsSaveFail = false
 let exportedRunBlob = null
 let exportedRunFileName = ''
@@ -298,6 +301,8 @@ window.pywebview = { api: {
     windowStateCalls.push(action)
     return { ok:true, action }
   },
+  get_platform_service_status: async () => mockPlatformService,
+  install_platform_service: async () => requestPlatformInstallation(),
   get_dashboard_settings: async () => ({ ok:true, resident_on_close:mockResidentOnClose }),
   set_dashboard_settings: async residentOnClose => {
     if (typeof residentOnClose !== 'boolean') {
@@ -361,7 +366,12 @@ window.pywebview = { api: {
       }
       return { ok:true }
     }
-    if (path === '/api/rules/validate') return { ok:true, valid:true, issues:[], summary:{ errors:0, warnings:0 } }
+    if (path === '/api/rules/validate') {
+      const pending = nextRuleValidation
+      nextRuleValidation = null
+      if (pending) return await pending
+      return { ok:true, valid:true, issues:[], summary:{ errors:0, warnings:0 } }
+    }
     if (/^\/api\/rules\/\d+\/run$/.test(path) && method === 'POST') {
       if (completeManualRunBeforeResponse) {
         emitTestEvent('workflow_completed', { run_id:'run_test001', status:'succeeded' })
@@ -899,8 +909,17 @@ let graphModesOk = !!firstTrigger
 for (const mode of ['canvas']) {
   await pause(30)
   const checksBefore = bridgeCalls.filter(call => call.path === '/api/rules/validate').length
+  let replyToCheck
+  nextRuleValidation = new Promise(resolve => { replyToCheck = resolve })
   document.querySelector('.rule-check-btn')?.click()
-  await pause(30)
+  const closeCheck = await waitFor('.flow-validation-close')
+  closeCheck?.click()
+  await pause(20)
+  const closedWhilePending = !!document.querySelector('.rule-check-btn:disabled') && !document.querySelector('.flow-validation')
+  replyToCheck({ ok:true, valid:true, issues:[{ severity:'warning', message:'检查返回的提醒' }] })
+  await waitFor('.rule-check-btn:not(:disabled)')
+  graphModesOk &&= closedWhilePending && !document.querySelector('.flow-validation')
+    && document.querySelector('.rule-check-count.warning')?.textContent === '1'
   const checksAfter = bridgeCalls.filter(call => call.path === '/api/rules/validate')
   const checked = checksAfter.at(-1)?.data.rule
   graphModesOk &&= checksAfter.length === checksBefore + 1
@@ -2212,9 +2231,10 @@ for (const invalidText of ['{"limit":1e400}', '{"limit":000009007199254740993}']
   objectValueField.dispatchEvent(new window.Event('input', { bubbles:true }))
   await pause(20)
   invalidJsonBlocksSave &&= !objectValueField.checkValidity() && !!objectDefinition.querySelector('.typed-value-input .danger-text')
+  definitionsPanel.querySelector('.variables-popover-head button').click()
   ;[...document.querySelectorAll('.rule-editor-actions button')].find(button => button.textContent.includes('保存规则')).click()
   await pause(20)
-  invalidJsonBlocksSave &&= saveConfigCalls.length === savesBeforeInvalidJson
+  invalidJsonBlocksSave &&= definitionsPanel.open && saveConfigCalls.length === savesBeforeInvalidJson
 }
 objectValueField.value = JSON.stringify({ ...businessObject, content:'已编辑字段' })
 objectValueField.dispatchEvent(new window.Event('input', { bubbles:true }))
@@ -2448,6 +2468,17 @@ if (pluginTypeFilter) {
   pluginTypeFilter.dispatchEvent(new window.Event('change', { bubbles:true }))
 }
 await new Promise(r => setTimeout(r, 60))
+const pluginSearch = document.querySelector('.plugin-search input')
+const selectedBeforeSearch = !!document.querySelector('.plugin-detail-view')
+pluginSearch.value = 'no-matching-plugin-in-fixtures'
+pluginSearch.dispatchEvent(new window.Event('input', { bubbles:true }))
+await waitFor('.plugin-list-empty')
+const emptySearchClearsDetail = selectedBeforeSearch && !document.querySelector('.plugin-detail-view')
+pluginSearch.value = ''
+pluginSearch.dispatchEvent(new window.Event('input', { bubbles:true }))
+await waitFor('.plugin-detail-view')
+console.log((emptySearchClearsDetail && document.querySelector('.plugin-detail-view') ? 'PASS' : 'FAIL') + ' - plugin details follow the filter results')
+if (!emptySearchClearsDetail || !document.querySelector('.plugin-detail-view')) process.exitCode = 1
 const sessionErrorArea = document.querySelector('.plugin-session-errors')
 const sessionErrorShown = sessionErrorArea?.textContent.includes('ghost_plugin')
   && sessionErrorArea?.textContent.includes('插件签名无效，拒绝加载')
@@ -2607,7 +2638,7 @@ retrySigningPasswordInput.dispatchEvent(new window.Event('input', { bubbles:true
 ;[...document.querySelectorAll('.install-dialog button')].find(
   button => button.textContent.trim() === '确认',
 )?.click()
-await waitFor(() => document.querySelector('.app-dialog')?.textContent.includes('重启引擎使更改生效？'), 2000)
+await waitFor(() => document.querySelector('.app-dialog')?.textContent.includes('重启引擎使更改生效？') && !document.querySelector('.install-dialog'), 2000)
 const pluginInstallRetryReuploadsFile = pluginInstallForms.length === 2
   && pluginInstallForms.every(form => form.file?.name === 'author-signed.nmfp')
   && pluginInstallForms[1]?.force === 'true'
@@ -2620,6 +2651,37 @@ settingsNav?.click()
 await waitFor('.settings-root-list')
 ;[...document.querySelectorAll('.settings-root-list button')].find(button => button.textContent.includes('系统与诊断'))?.click()
 await waitFor('.log-file-select')
+await pause(20)
+const unsupportedServiceHidden = !document.querySelector('.settings-platform-service')
+mockPlatformService = { supported:true, active:false, can_install:true, detail:'需要管理员授权。' }
+const diagnosticsButton = () => [...document.querySelectorAll('.settings-root-list button')].find(button => button.textContent.includes('系统与诊断'))
+;[...document.querySelectorAll('.settings-root-list button')].find(button => button.textContent.includes('常规'))?.click()
+await waitFor(() => !document.querySelector('.log-file-select'))
+diagnosticsButton()?.click()
+let respondToInstall
+let serviceInstallCalls = 0
+requestPlatformInstallation = () => {
+  serviceInstallCalls++
+  return new Promise(resolve => { respondToInstall = resolve })
+}
+const installServiceButton = await waitFor('.settings-platform-service button')
+installServiceButton?.click()
+await waitFor('.settings-platform-service button:disabled')
+installServiceButton?.click()
+respondToInstall({ ok:false, cancelled:true })
+await waitFor(() => document.querySelector('.settings-platform-service [role="status"]')?.textContent === '已取消安装')
+installServiceButton?.click()
+await waitFor('.settings-platform-service button:disabled')
+respondToInstall({ ok:false, error:'未取得管理员授权。' })
+await waitFor(() => document.querySelector('.settings-platform-service [role="status"]')?.textContent === '未取得管理员授权。')
+installServiceButton?.click()
+await waitFor('.settings-platform-service button:disabled')
+mockPlatformService = { supported:true, active:true, can_install:false, detail:'服务已启用。' }
+respondToInstall({ ok:true })
+await waitFor(() => document.querySelector('.settings-platform-service [role="status"]')?.textContent === '系统服务已启用')
+const platformInstallOk = unsupportedServiceHidden && serviceInstallCalls === 3 && !document.querySelector('.settings-platform-service button')
+console.log((platformInstallOk ? 'PASS' : 'FAIL') + ' - system service installation handles cancel, failure, retry and repeated clicks')
+if (!platformInstallOk) process.exitCode = 1
 delayHistoricalLogReads = true
 const logFileSelect = document.querySelector('.log-file-select')
 function selectHistoricalLog(name) {

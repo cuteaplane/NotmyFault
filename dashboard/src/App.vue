@@ -11,7 +11,9 @@ import { validateRuleGraph } from './lib/utils'
 import { useTheme } from './composables/useTheme'
 
 const { init: initTheme } = useTheme()
+const PAGE_ORDER = ['home', 'rules', 'plugins', 'settings']
 const currentPage = ref('home')
+const pageTransitionName = ref('page-down')
 const pageTransitioning = ref(false)
 let queuedPage = ''
 const pageScroll = new Map()
@@ -45,6 +47,9 @@ function switchPage(p) {
     return
   }
   pageScroll.set(currentPage.value, document.querySelector('.app-main')?.scrollTop || 0)
+  const fromIdx = PAGE_ORDER.indexOf(currentPage.value)
+  const toIdx = PAGE_ORDER.indexOf(p)
+  pageTransitionName.value = toIdx >= fromIdx ? 'page-down' : 'page-up'
   currentPage.value = p
 }
 
@@ -345,7 +350,7 @@ onUnmounted(() => {
   <template v-else>
   <NavRail :current="currentPage" @switch="switchPage" />
   <main class="app-main" tabindex="-1" aria-label="页面内容">
-    <Transition name="page" mode="out-in" @before-leave="pageTransitioning = true" @after-enter="finishPageTransition">
+    <Transition :name="pageTransitionName" mode="out-in" @before-leave="pageTransitioning = true" @after-enter="finishPageTransition">
       <KeepAlive>
         <component :is="views[currentPage]" :key="currentPage" />
       </KeepAlive>

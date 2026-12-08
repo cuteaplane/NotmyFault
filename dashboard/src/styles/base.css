@@ -117,9 +117,10 @@
 
   --st-hover:.08;--st-press:.12;
 
-  /* M3 动效变量，大面积的进出用 emphasized 系列缓动，组件状态变化用 standard。 */
+  /* M3 动效变量，大面积的进出用 emphasized 系列缓动，组件状态变化用 standard，胶囊与开关用弹性曲线。 */
   --md-emphasized:cubic-bezier(.2,0,0,1);--md-emphasized-decel:cubic-bezier(.05,.7,.1,1);--md-emphasized-accel:cubic-bezier(.3,0,.8,.15);
   --md-standard:cubic-bezier(.2,0,0,1);--md-standard-decel:cubic-bezier(0,0,0,1);--md-standard-accel:cubic-bezier(.3,0,1,1);
+  --md-spring-fast:cubic-bezier(.22,1.28,.32,1);--md-spring-spatial:cubic-bezier(.18,1.15,.28,1);
   --md-short2:100ms;--md-short3:150ms;--md-short4:200ms;--md-medium1:250ms;--md-medium2:300ms;--md-medium4:400ms;--md-long2:500ms;
 
   --nav-w:96px;
@@ -150,12 +151,12 @@ body{font:var(--ts-body);font-family:var(--md-font);background:var(--md-surface-
 .material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:400;font-size:24px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;word-wrap:normal;direction:ltr;-webkit-font-feature-settings:'liga';-webkit-font-smoothing:antialiased;font-variation-settings:'FILL' 0,'wght' 400,'GRAD' 0,'opsz' 24}
 .nav-rail{width:var(--nav-w);min-width:var(--nav-w);height:100vh;background:var(--md-surface-c-low);display:flex;flex-direction:column;align-items:center;padding:44px 0 var(--space-6);user-select:none}
 .nav-brand{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:96px;padding:0 0 40px}
-.nav-brand .brand-icon{display:block;width:72px;height:34px;object-fit:cover;object-position:center}
+.nav-brand .brand-icon{display:block;width:44px;height:44px;object-fit:contain;object-position:center}
 .nav-brand .brand-name{font:var(--ts-label-s);letter-spacing:.35px;color:var(--md-on-surface-variant)}
 .nav-items{flex:1;display:flex;flex-direction:column;gap:var(--space-1);width:100%}
 .nav-item{--nav-indicator-color:transparent;--nav-state-layer:transparent;display:flex;flex-direction:column;align-items:center;gap:var(--space-1);width:100%;min-height:64px;padding:6px 0 var(--space-1);border:none;border-radius:var(--r-full);background:transparent;color:var(--md-on-surface-variant);font:var(--ts-label-m);letter-spacing:.2px;cursor:pointer}
 .nav-ind{position:relative;display:flex;flex:none;align-items:center;justify-content:center;width:56px;height:32px;border-radius:var(--r-full);box-shadow:inset 0 0 0 100px var(--nav-state-layer);transition:box-shadow var(--md-short3) var(--md-standard)}
-.nav-ind::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--md-secondary-container);opacity:0;transform:scaleX(.32);transition:transform var(--md-short4) var(--md-emphasized),opacity var(--md-short2) var(--md-standard)}
+.nav-ind::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--md-secondary-container);opacity:0;transform:scaleX(.32);transition:transform var(--md-medium2) var(--md-spring-fast),opacity var(--md-short2) var(--md-standard)}
 .nav-ind>*{position:relative}
 .nav-item .nav-icon{font-size:24px}
 .nav-item:not(:disabled):hover{--nav-state-layer:color-mix(in srgb,currentColor 8%,transparent)}
@@ -224,14 +225,38 @@ select.select{appearance:none;background-image:linear-gradient(45deg,transparent
 
 .run-step-binding{display:block;width:max-content;max-width:100%;margin-top:var(--space-1);overflow:hidden;text-overflow:ellipsis;color:var(--md-on-surface-variant);font:var(--ts-label-s)}.run-timeline-fixed .run-step-index{display:grid;place-items:center}.run-timeline-fixed .run-step-index .material-symbols-outlined{font-size:18px}
 
-/* 按钮组：每段都是完整的胶囊，选中的那段填充颜色 */
-.seg{display:inline-flex;gap:4px;max-width:100%}
-.seg.seg-block{display:flex;width:100%}
-.seg.seg-block>.seg-item{flex:1 1 0}
-.seg-item{position:relative;overflow:hidden;display:inline-flex;min-width:0;height:40px;align-items:center;justify-content:center;gap:8px;padding:0 20px;border:0;border-radius:20px;background:var(--md-surface-c-high);color:var(--md-on-surface-variant);font:var(--ts-label-l);letter-spacing:.05px;white-space:nowrap;cursor:pointer;box-shadow:inset 0 0 0 100px var(--seg-state,transparent);transition:background-color var(--md-short3) var(--md-standard),color var(--md-short3) var(--md-standard),box-shadow var(--md-short3) var(--md-standard)}
-.seg-item:hover{--seg-state:color-mix(in srgb,currentColor 8%,transparent)}
-.seg-item.active{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+/* 分段切换器：等宽胶囊轨道，选中指示块随 --seg-index 平滑滑动 */
+.seg{
+  position:relative;display:inline-grid;grid-template-columns:repeat(var(--seg-count,2),minmax(0,1fr));
+  align-items:center;padding:4px;max-width:100%;border-radius:var(--r-full);
+  border:1px solid color-mix(in srgb,var(--md-outline-variant) 75%,transparent);
+  background:var(--md-surface-c-low)
+}
+.seg.seg-block{display:grid;width:100%}
+.seg::before{
+  content:"";position:absolute;top:4px;bottom:4px;left:4px;
+  width:calc((100% - 8px) / var(--seg-count,2));border-radius:var(--r-full);
+  background:var(--md-secondary-container);
+  box-shadow:0 1px 2px rgba(0,0,0,.06);
+  transform:translateX(calc(var(--seg-index,0) * 100%));
+  transition:transform var(--md-medium2,300ms) var(--md-spring-fast,cubic-bezier(.22,1.28,.32,1))
+}
+.seg-item{
+  position:relative;z-index:1;overflow:hidden;display:inline-flex;min-width:0;height:36px;
+  align-items:center;justify-content:center;gap:8px;padding:0 18px;border:0;border-radius:var(--r-full);
+  background:transparent;color:var(--md-on-surface-variant);font:var(--ts-label-l);
+  letter-spacing:.05px;white-space:nowrap;cursor:pointer;
+  box-shadow:inset 0 0 0 100px var(--seg-state,transparent);
+  transition:color var(--md-short3) var(--md-standard),box-shadow var(--md-short3) var(--md-standard)
+}
+.seg-item:hover:not(.active){--seg-state:color-mix(in srgb,currentColor 7%,transparent);color:var(--md-on-surface)}
+.seg-item.active{color:var(--md-on-secondary-container);font-weight:600}
 .seg-item:focus-visible{outline-offset:2px}
-.seg-item .material-symbols-outlined{font-size:20px}
-.seg-item.active .material-symbols-outlined{font-variation-settings:'FILL' 1,'wght' 400,'GRAD' 0,'opsz' 20}
-.seg-count{display:grid;min-width:22px;height:22px;place-items:center;padding:0 6px;border-radius:var(--r-full);background:color-mix(in srgb,currentColor 12%,transparent);font:var(--ts-label-m)}
+.seg-item .material-symbols-outlined{font-size:19px}
+.seg-item.active .material-symbols-outlined{font-variation-settings:'FILL' 1,'wght' 500,'GRAD' 0,'opsz' 20}
+.seg-count{
+  display:inline-grid;min-width:20px;height:20px;place-items:center;padding:0 6px;
+  border-radius:var(--r-full);background:color-mix(in srgb,currentColor 12%,transparent);
+  font:var(--ts-label-s);font-variant-numeric:tabular-nums
+}
+.seg-item.active .seg-count{background:color-mix(in srgb,var(--md-on-secondary-container) 15%,transparent)}
