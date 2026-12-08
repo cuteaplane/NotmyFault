@@ -5,11 +5,23 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.clipboard_clear",
-    "requires_capabilities": ["clipboard.write"],
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": true,
-    "permissions": ["clipboard", "native_api"],
+    "requires_capabilities": [
+        "clipboard.write"
+    ],
+    "permissions": [
+        "clipboard"
+    ],
     "outputs": [
-        {"name": "cleared", "label": "是否清空成功", "type": "bool"}
+        {
+            "name": "cleared",
+            "label": "是否清空成功",
+            "type": "bool"
+        }
     ]
 }

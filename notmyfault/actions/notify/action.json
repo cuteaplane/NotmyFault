@@ -5,9 +5,18 @@
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.notify",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": false,
-    "permissions": ["notification"],
+    "requires_capabilities": [
+        "desktop.notify"
+    ],
+    "permissions": [
+        "notification"
+    ],
     "params": [
         {
             "name": "title",

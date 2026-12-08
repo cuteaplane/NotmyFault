@@ -5,14 +5,17 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.clipboard_set",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "execution_api": "context-v1",
+    "idempotent": true,
     "requires_capabilities": [
         "clipboard.write"
     ],
-    "execution_api": "context-v1",
-    "idempotent": true,
     "permissions": [
-        "clipboard",
-        "native_api"
+        "clipboard"
     ],
     "params": [
         {

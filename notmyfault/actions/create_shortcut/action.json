@@ -5,11 +5,16 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.create_shortcut",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": true,
-    "requires_capabilities": ["desktop.shortcut"],
+    "requires_capabilities": [
+        "desktop.shortcut"
+    ],
     "permissions": [
-        "external_binary",
         "filesystem"
     ],
     "security": {

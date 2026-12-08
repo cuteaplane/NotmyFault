@@ -5,10 +5,18 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.text_to_speech",
-    "requires_capabilities": ["tts"],
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": false,
-    "permissions": ["audio", "native_api", "external_binary"],
+    "requires_capabilities": [
+        "tts"
+    ],
+    "permissions": [
+        "audio"
+    ],
     "params": [
         {
             "name": "text",

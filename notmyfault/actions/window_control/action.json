@@ -5,6 +5,13 @@
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.window_control",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "execution_api": "context-v1",
+    "cancellation_api": "runtime-v1",
+    "idempotent": false,
     "requires_capabilities": [
         "window.enumerate"
     ],
@@ -13,13 +20,8 @@
         "window.pin"
     ],
     "permissions": [
-        "native_api",
-        "process",
-        "external_binary"
+        "process"
     ],
-    "execution_api": "context-v1",
-    "cancellation_api": "runtime-v1",
-    "idempotent": false,
     "outputs": [
         {
             "name": "action",

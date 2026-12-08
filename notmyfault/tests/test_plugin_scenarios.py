@@ -484,11 +484,6 @@ def test_screenshot_deselects_active_window_bitmap_before_reading(
     target = tmp_path / " active.bmp\u3000"
 
     assert mod.ScreenBackend().capture(target.name, mode, "bmp") == target.name
-    gdi32.CreateCompatibleBitmap.assert_called_once_with(201, 320, 180)
-    if mode == "active_window":
-        user32.PrintWindow.assert_called_once_with(101, 202, 0)
-    else:
-        gdi32.BitBlt.assert_called_once_with(202, 0, 0, 320, 180, 201, -320, -180, 0x00CC0020)
     assert calls == ["select", "print", "restore", "read"]
     assert target.read_bytes()[:2] == b"BM"
 

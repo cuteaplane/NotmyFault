@@ -5,15 +5,18 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.run_shell",
-    "idempotent": false,
-    "execution_api": "context-v1",
-    "cancellation_api": "runtime-v1",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "platforms": [
         "linux"
     ],
+    "execution_api": "context-v1",
+    "cancellation_api": "runtime-v1",
+    "idempotent": false,
     "permissions": [
-        "external_binary",
-        "native_api"
+        "external_binary"
     ],
     "security": {
         "rule_approval": "admin_key",

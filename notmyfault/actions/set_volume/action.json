@@ -5,11 +5,19 @@
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.set_volume",
-    "requires_capabilities": ["audio.control"],
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
-    "idempotent": true,
     "execution_mode": "isolated",
-    "permissions": ["audio", "external_binary", "native_api"],
+    "idempotent": true,
+    "requires_capabilities": [
+        "audio.control"
+    ],
+    "permissions": [
+        "audio"
+    ],
     "params": [
         {
             "name": "action",
@@ -17,10 +25,22 @@
             "type": "select",
             "default": "max",
             "options": [
-                {"value": "max", "label": "最大音量"},
-                {"value": "half", "label": "一半音量"},
-                {"value": "min", "label": "最小音量"},
-                {"value": "mute", "label": "静音"}
+                {
+                    "value": "max",
+                    "label": "最大音量"
+                },
+                {
+                    "value": "half",
+                    "label": "一半音量"
+                },
+                {
+                    "value": "min",
+                    "label": "最小音量"
+                },
+                {
+                    "value": "mute",
+                    "label": "静音"
+                }
             ]
         }
     ]

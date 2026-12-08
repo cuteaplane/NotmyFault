@@ -5,17 +5,35 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.kill_process",
-    "idempotent": false,
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "cancellation_api": "runtime-v1",
-    "permissions": ["process"],
+    "idempotent": false,
+    "permissions": [
+        "process"
+    ],
     "security": {
         "rule_approval": "admin_key",
-        "literal_only_params": ["process_name"]
+        "literal_only_params": [
+            "process_name"
+        ]
     },
     "outputs": [
-        {"name": "killed", "label": "已终止进程数", "type": "number", "value_type": "int"},
-        {"name": "denied", "label": "权限不足的进程数", "type": "number", "value_type": "int"}
+        {
+            "name": "killed",
+            "label": "已终止进程数",
+            "type": "number",
+            "value_type": "int"
+        },
+        {
+            "name": "denied",
+            "label": "权限不足的进程数",
+            "type": "number",
+            "value_type": "int"
+        }
     ],
     "params": [
         {

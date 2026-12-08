@@ -4,7 +4,6 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 EXISTING_IMPORTS = {
-    "notmyfault.platform.platform_support": {"actions/notify/action.py"},
     "notmyfault.triggers.base": {
         f"triggers/{identity}/trigger.py" for identity in (
             "audio_device", "battery_level", "clipboard", "cron_schedule",
