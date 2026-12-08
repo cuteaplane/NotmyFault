@@ -106,7 +106,7 @@ def _plugin_check_needed(
 def _notify_plugin_recovery(
     restored: list[dict[str, Any]],
     failed: list[dict[str, Any]],
-    on_event: Optional[Callable[[Event], None]],
+    on_event: Callable[[str, dict[str, Any]], object] | None,
 ) -> None:
     if restored:
         payload = {"plugins": restored}
@@ -174,7 +174,7 @@ def _recover_failed_plugin_updates(
         ):
             broken.append(backup)
     if not broken:
-        _notify_plugin_recovery([], unresolved, engine._safe_on_event)
+        _notify_plugin_recovery([], unresolved, engine.events.publish)
         return engine
 
     engine.shutdown()
@@ -184,7 +184,7 @@ def _recover_failed_plugin_updates(
     for backup in broken:
         try:
             inspection = inspect_plugin(backup.backup_path, backup.kind, "user")
-            decision = evaluate_plugin(inspection, engine._security_mode)
+            decision = evaluate_plugin(inspection, engine.security_mode)
             if not decision["allowed"]:
                 raise OSError("备份校验失败: " + "; ".join(decision["errors"]))
             if inspection.meta != backup.backup_meta:
@@ -251,7 +251,7 @@ def _recover_failed_plugin_updates(
                 }
             )
             restored = [item for item in restored if item.get("id") != plugin_id]
-    _notify_plugin_recovery(restored, unresolved, replacement._safe_on_event)
+    _notify_plugin_recovery(restored, unresolved, replacement.events.publish)
     return replacement
 
 

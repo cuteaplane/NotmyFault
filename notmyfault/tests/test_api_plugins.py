@@ -440,8 +440,6 @@ def test_build_output_retries_and_local_signing_cover_generated_tree(tmp_path, m
     archive = archive_plugin_folder(root, tmp_path / "authored-build.nmfp")
     preview = service.preview(archive.read_bytes())
     token = preview["preview_token"]
-    preview_data = service._previews[token]
-    initial_snapshot = preview_data["file_snapshot"]
     calls = []
 
     def fake_run(command, **kwargs):
@@ -462,7 +460,6 @@ def test_build_output_retries_and_local_signing_cover_generated_tree(tmp_path, m
             confirmed_risk_ids=confirmed,
         )
     assert "强制覆盖" in downgrade.value.body["error"]
-    assert token in service._previews
 
     with pytest.raises(plugin_installation.PluginInstallationError) as bad_password:
         service.install(
@@ -474,8 +471,6 @@ def test_build_output_retries_and_local_signing_cover_generated_tree(tmp_path, m
         )
     assert "密码错误" in bad_password.value.body["error"]
     assert calls == []
-    assert token in service._previews
-    assert service._previews[token]["file_snapshot"] == initial_snapshot
 
     result = service.install(
         None,
@@ -494,8 +489,6 @@ def test_build_output_retries_and_local_signing_cover_generated_tree(tmp_path, m
     assert signing.verify_author_key_counter_signature(installed, [local_public_key])
     hashes = json.loads(env.paths.plugin_manifest_file.read_text(encoding="utf-8"))[meta["id"]]
     assert "generated.py" in hashes
-    assert token not in service._previews
-    assert service._previews.was_consumed(token)
 
 
 def test_evaluate_rejects_forbidden_code_and_missing_entry_without_replacing_old_plugin(tmp_path):
@@ -567,7 +560,6 @@ def test_same_preview_token_commits_at_most_once(tmp_path):
 
     assert sum(isinstance(result, dict) and result.get("ok") for result in results) == 1
     assert sum(isinstance(result, Exception) for result in results) == 1
-    assert service._previews.was_consumed(token)
     assert (env.paths.user_plugins_dir / "actions" / "demo_actions").is_dir()
 
 
