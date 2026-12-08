@@ -7,7 +7,7 @@ import shlex
 from notmyfault.platform._run import default_runner, failed_detail
 from notmyfault.platform.errors import BackendFailedError, BackendInvalidError, BackendPermissionDeniedError
 
-from notmyfault.platform.errors import BackendMissingError
+from notmyfault.platform.errors import BackendError, BackendMissingError
 
 
 _EDITING_PROCESS_NAMES = {
@@ -43,6 +43,19 @@ def session_type() -> str:
     return os.environ.get("XDG_SESSION_TYPE", "").lower() or (
         "wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11"
     )
+
+
+def dms_wallpaper_backend(runner=default_runner) -> str | None:
+    if session_type() != "wayland" or not (executable := runner.which("dms")):
+        return None
+    try:
+        result = runner.run([executable, "ipc", "call", "wallpaper", "get"], timeout=2)
+    except BackendError:
+        return None
+    output = result.stdout.strip()
+    if result.returncode or (output.startswith("ERROR:") and "Per-monitor mode" not in output):
+        return None
+    return executable
 
 
 class DesktopBackend:
@@ -111,6 +124,13 @@ class DesktopBackend:
                         if key == "picture-uri" or key in keys.stdout.splitlines()]
             commands.append([executable, "set", "org.gnome.desktop.background", "picture-options",
                              {"fill": "zoom", "fit": "scaled", "stretch": "stretched", "center": "centered", "tile": "wallpaper", "span": "spanned"}[style]])
+        elif desktop_environment() != "kde" and (executable := dms_wallpaper_backend(self._runner)):
+            if style != "fill":
+                raise BackendInvalidError("当前 DankMaterialShell 壁纸后端只支持填充样式")
+            result = self._runner.run([executable, "ipc", "call", "wallpaper", "set", absolute], timeout=10)
+            if result.returncode or result.stdout.strip().startswith("ERROR:"):
+                raise BackendFailedError(result.stdout.strip() or failed_detail(result))
+            return
         elif executable := self._runner.which("plasma-apply-wallpaperimage"):
             if style != "fill":
                 raise BackendInvalidError("当前 Plasma 壁纸后端只支持填充样式")
@@ -168,3 +188,16 @@ class DesktopBackend:
         except OSError as error:
             raise BackendFailedError(str(error)) from error
         return {"shortcut_path": str(path)}
+
+    def notify(self, title: str, message: str = "") -> None:
+        if not isinstance(title, str) or not isinstance(message, str):
+            raise BackendInvalidError("通知标题和正文必须是字符串")
+        executable = self._runner.which("notify-send")
+        if not executable:
+            raise BackendMissingError("未安装 notify-send")
+        result = self._runner.run(
+            [executable, "--app-name=NotmyFault", title, message],
+            timeout=10,
+        )
+        if result.returncode:
+            raise BackendFailedError(failed_detail(result))

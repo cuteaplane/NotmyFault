@@ -9,6 +9,7 @@ from notmyfault.platform._run import default_runner
 from notmyfault.platform.errors import (
     BackendError, BackendFailedError, BackendInvalidError, BackendMissingError,
 )
+from notmyfault.platform.linux import desktop
 from notmyfault.platform.linux.keyboard import _SPECIAL_KEYS
 
 _MODIFIERS = {"ctrl": 4, "alt": 8, "shift": 1, "super": 64}
@@ -96,6 +97,12 @@ class HotkeyBackend:
         parts = parse_hotkey(keys)
         if len(parts) < 2:
             raise BackendInvalidError("全局热键必须包含修饰键")
+        if desktop.session_type() == "wayland":
+            from notmyfault.platform.linux.shortcut_portal import Listener
+
+            modifiers = {"ctrl": "CTRL", "alt": "ALT", "shift": "SHIFT", "super": "LOGO"}
+            key = _SPECIAL_KEYS.get(parts[-1], parts[-1])
+            return Listener("+".join([*(modifiers[item] for item in parts[:-1]), key]))
         modifiers = 0
         for key in parts[:-1]:
             modifiers |= _MODIFIERS[key]
@@ -144,6 +151,8 @@ class HotkeyBackend:
             raise BackendInvalidError("热键录制超时必须是有限非负数")
         if timeout == 0:
             return []
+        if desktop.session_type() == "wayland":
+            raise BackendInvalidError("Wayland 下请手动填写热键，桌面门户负责注册")
         x, xk, display_type = _xlib()
         display = None
         root = None

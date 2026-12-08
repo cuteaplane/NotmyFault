@@ -184,6 +184,10 @@ def _desktop_shortcut() -> dict:
     return result
 
 
+def _desktop_notify() -> dict:
+    return _backend("Win_toaster", modules=("windows_toasts",))
+
+
 PROBES = {
     ids.CLIPBOARD_READ: _clipboard_read,
     ids.CLIPBOARD_WRITE: _clipboard_write,
@@ -213,4 +217,5 @@ PROBES = {
     ids.WIFI_CONTROL: _wifi_control,
     ids.DESKTOP_WALLPAPER: _desktop_wallpaper,
     ids.DESKTOP_SHORTCUT: _desktop_shortcut,
+    ids.DESKTOP_NOTIFY: _desktop_notify,
 }

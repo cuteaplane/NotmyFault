@@ -1,0 +1,20 @@
+[Unit]
+Description=NotmyFault Platform request
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/notmyfault/platform.conf
+ExecStart=/usr/bin/python3 -I /usr/lib/notmyfault/platform_service.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=15s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

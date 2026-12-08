@@ -54,6 +54,7 @@ CALL_ARGS = {
     ("speech", "speak"): ("文本",),
     ("desktop", "set_wallpaper"): ("image.png", "fill"),
     ("desktop", "create_shortcut"): ("program", "desktop", "program"),
+    ("desktop", "notify"): ("标题", "内容"),
     ("hotkey", "register"): (["ctrl", "a"],),
     ("hotkey", "capture"): (1.0,),
 }

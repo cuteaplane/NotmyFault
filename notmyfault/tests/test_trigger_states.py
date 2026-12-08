@@ -41,9 +41,9 @@ def scripted(monkeypatch, module, name, results):
 
 def set_battery(monkeypatch, mod, percent, plugged):
     monkeypatch.setattr(
-        mod.psutil,
-        "sensors_battery",
-        lambda: SimpleNamespace(percent=percent, power_plugged=plugged),
+        mod.platform.power,
+        "battery",
+        lambda: {"on_battery": not plugged, "percent": percent},
     )
 
 

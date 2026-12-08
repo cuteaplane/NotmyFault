@@ -2,13 +2,15 @@ import tempfile
 import subprocess
 import asyncio
 import importlib.util
+import struct
 import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psutil
+import pytest
 
 from notmyfault.platform._run import CommandRunner
 from notmyfault.platform.errors import (
@@ -18,12 +20,14 @@ from notmyfault.platform.errors import (
     BackendPermissionDeniedError,
     BackendUnsupportedError,
 )
+from notmyfault.platform.linux import privileged, probes
 from notmyfault.platform.linux.audio import AudioBackend
 from notmyfault.platform.linux.clipboard import ClipboardBackend
 from notmyfault.platform.linux.display import DisplayBackend
 from notmyfault.platform.linux.keyboard import KeyboardBackend
 from notmyfault.platform.linux.power import PowerBackend
 from notmyfault.platform.linux.screen import ScreenBackend
+from notmyfault.platform.linux.system_service import platform_service
 from notmyfault.platform.linux.window import WindowBackend
 
 
@@ -53,6 +57,63 @@ class FakeRunner:
         if self.results:
             return self.results.pop(0)
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+@pytest.mark.parametrize("case", ["connect_failed", "denied", "accepted", "reply_lost", "untrusted_peer"])
+def test_system_power_service_fallback(case, monkeypatch, stub_privileged_service):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.getsockopt.return_value = struct.pack("iII", 1, 1000 if case == "untrusted_peer" else 0, 0)
+    connection.recv.return_value = (
+        b'{"version":1,"error":"permission_denied"}' if case == "denied"
+        else b'{"version":1,"result":true}'
+    )
+    if case == "connect_failed":
+        connection.connect.side_effect = TimeoutError()
+    elif case == "reply_lost":
+        connection.recv.side_effect = TimeoutError()
+    monkeypatch.setattr(privileged.socket, "SOCK_SEQPACKET", 5, raising=False)
+    monkeypatch.setattr(privileged.socket, "SO_PEERCRED", 17, raising=False)
+    monkeypatch.setattr(privileged.socket, "socket", lambda *args: connection)
+    monkeypatch.setattr(privileged, "call", stub_privileged_service)
+    runner = FakeRunner(paths={"systemctl": "/usr/bin/systemctl"})
+    backend = PowerBackend(runner)
+
+    if case in {"reply_lost", "untrusted_peer"}:
+        with pytest.raises(BackendFailedError):
+            backend.system("sleep")
+    else:
+        backend.system("sleep")
+
+    assert [call["args"] for call in runner.calls] == (
+        [["/usr/bin/systemctl", "suspend"]] if case in {"connect_failed", "denied"} else []
+    )
+    assert connection.sendall.call_count == (0 if case in {"connect_failed", "untrusted_peer"} else 1)
+
+
+def test_system_service_grants_are_per_uid_and_operation(monkeypatch):
+    monkeypatch.setenv("SLEEP_UIDS", "1000")
+    monkeypatch.delenv("RESTART_UIDS", raising=False)
+    monkeypatch.setattr(platform_service, "_resource", lambda operation: "/usr/bin/systemctl")
+    run = MagicMock(return_value=True)
+    monkeypatch.setattr(platform_service, "_run_command", run)
+
+    sleep = {"version": 1, "operation": "power.sleep"}
+    assert platform_service._dispatch(1001, sleep)["error"] == "permission_denied"
+    assert platform_service._dispatch(1000, {**sleep, "operation": "power.restart"})["error"] == "permission_denied"
+    run.assert_not_called()
+    assert platform_service._dispatch(1000, sleep) == {"result": True}
+    run.assert_called_once_with([
+        "/usr/bin/systemctl", "--check-inhibitors=yes", "--no-ask-password", "--no-block", "suspend",
+    ])
+
+
+def test_system_power_probe_marks_partial_service_coverage(monkeypatch):
+    monkeypatch.setattr(privileged, "operations", lambda: frozenset({"power.sleep"}))
+    monkeypatch.setattr(probes, "command_path", lambda *names: None)
+    status = probes.PROBES["power.system"]()
+    assert status["available"] and status["degraded"]
+    assert "sleep" in status["reason"] and "systemctl" in status["reason"]
 
 
 class LinuxPathTest(unittest.TestCase):

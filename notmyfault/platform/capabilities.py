@@ -30,6 +30,7 @@ WIFI_QUERY = "wifi.query"
 WIFI_CONTROL = "wifi.control"
 DESKTOP_WALLPAPER = "desktop.wallpaper"
 DESKTOP_SHORTCUT = "desktop.shortcut"
+DESKTOP_NOTIFY = "desktop.notify"
 
 CAPABILITY_IDS = frozenset({
     CLIPBOARD_READ,
@@ -60,6 +61,7 @@ CAPABILITY_IDS = frozenset({
     WIFI_CONTROL,
     DESKTOP_WALLPAPER,
     DESKTOP_SHORTCUT,
+    DESKTOP_NOTIFY,
 })
 
 

@@ -46,6 +46,16 @@ def stub_desktop_alerts(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def stub_privileged_service(monkeypatch, request):
+    from notmyfault.platform.linux import privileged
+
+    call = privileged.call
+    if not (request.node.get_closest_marker("system_native") or request.node.get_closest_marker("linux_smoke")):
+        monkeypatch.setattr(privileged, "call", lambda operation, value=None: None)
+    return call
+
+
+@pytest.fixture(autouse=True)
 def close_hosted_samplers(close_static_rules_stores):
     from notmyfault.tests.plugin_support import _hosted_samplers
 

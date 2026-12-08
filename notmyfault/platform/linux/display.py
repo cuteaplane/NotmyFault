@@ -7,7 +7,7 @@ from notmyfault.platform.errors import (
     BackendMissingError,
     BackendUnsupportedError,
 )
-from notmyfault.platform.linux import desktop
+from notmyfault.platform.linux import desktop, privileged
 
 
 class DisplayBackend:
@@ -17,6 +17,31 @@ class DisplayBackend:
     def set_brightness(self, percent: int) -> dict:
         if type(percent) is not int or not 0 <= percent <= 100:
             raise BackendInvalidError("亮度必须是 0–100 的整数")
+        levels = privileged.call("display.brightness", percent)
+        if levels is None:
+            levels = self._set_brightnessctl(percent)
+            method = "brightnessctl"
+        else:
+            method = privileged.BACKEND
+        if (not isinstance(levels, list) or len(levels) != 2
+                or any(type(value) is not int for value in levels)):
+            raise BackendFailedError(f"{method} 的亮度回读格式无效")
+        current, maximum = levels
+        if maximum <= 0 or not 0 <= current <= maximum:
+            raise BackendFailedError(f"亮度回读值无效: {current}/{maximum}")
+        actual = current * 100 / maximum
+        # 硬件亮度档位较少时，百分比只能取最接近的一档。
+        tolerance = max(1.0, 50 / maximum)
+        if abs(actual - percent) > tolerance:
+            raise BackendFailedError(
+                f"亮度设置为 {percent}%，回读为 {actual:.2f}%"
+            )
+        warnings = []
+        if abs(actual - percent) > 0.01:
+            warnings.append(f"硬件亮度量化：请求 {percent}%，回读 {actual:.2f}%")
+        return {"brightness": percent, "methods": [method], "warnings": warnings}
+
+    def _set_brightnessctl(self, percent: int) -> list[int]:
         brightnessctl = self._runner.which("brightnessctl")
         if not brightnessctl:
             raise BackendMissingError("依赖缺失：亮度控制需要 brightnessctl")
@@ -37,20 +62,7 @@ class DisplayBackend:
                 raise BackendFailedError(
                     f"无法解析 brightnessctl {operation} 回读值: {result.stdout!r}"
                 ) from error
-        current, maximum = values
-        if maximum <= 0 or not 0 <= current <= maximum:
-            raise BackendFailedError(f"亮度回读值无效: {current}/{maximum}")
-        actual = current * 100 / maximum
-        # 硬件亮度档位较少时，百分比只能取最接近的一档。
-        tolerance = max(1.0, 50 / maximum)
-        if abs(actual - percent) > tolerance:
-            raise BackendFailedError(
-                f"亮度设置为 {percent}%，回读为 {actual:.2f}%"
-            )
-        warnings = []
-        if abs(actual - percent) > 0.01:
-            warnings.append(f"硬件亮度量化：请求 {percent}%，回读 {actual:.2f}%")
-        return {"brightness": percent, "methods": ["brightnessctl"], "warnings": warnings}
+        return values
 
     def set_power(self, action: str) -> dict:
         if action not in ("on", "off"):

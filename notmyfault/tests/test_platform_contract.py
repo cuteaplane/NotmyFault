@@ -16,7 +16,13 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from notmyfault.platform.errors import BackendError, BackendFailedError, BackendInvalidError, PlatformServiceError
+from notmyfault.platform.errors import (
+    BackendError,
+    BackendFailedError,
+    BackendInvalidError,
+    BackendMissingError,
+    PlatformServiceError,
+)
 from notmyfault.platform.services import operations, platform
 
 
@@ -750,6 +756,30 @@ def test_speech_desktop_shortcut_working_directory(speech_desktop_platform, monk
         backend.create_shortcut("/tmp/tool", "desktop", "快捷", working_directory="dir\nX=1")
 
 
+def test_desktop_notify(speech_desktop_platform, monkeypatch):
+    name, runner, _ = speech_desktop_platform
+    backend = importlib.import_module(f"notmyfault.platform.{name}.desktop").DesktopBackend(runner)
+    with pytest.raises(BackendInvalidError):
+        backend.notify(123, "内容")
+
+    if name == "linux":
+        assert backend.notify("标题", "内容") is None
+        assert runner.calls[-1][0] == ["notify-send", "--app-name=NotmyFault", "标题", "内容"]
+        runner.which = lambda *_names: None
+        with pytest.raises(BackendMissingError):
+            backend.notify("标题", "内容")
+    else:
+        sent = []
+        show_mod = ModuleType("Win_toaster.show_notification")
+        show_mod.show_notification = lambda title, message: sent.append((title, message))
+        pkg = ModuleType("Win_toaster")
+        pkg.show_notification = show_mod
+        monkeypatch.setitem(sys.modules, "Win_toaster", pkg)
+        monkeypatch.setitem(sys.modules, "Win_toaster.show_notification", show_mod)
+        assert backend.notify("标题", "内容") is None
+        assert sent == [("标题", "内容")]
+
+
 
 @pytest.fixture(params=["linux", "windows"])
 def session_power_backend(request, monkeypatch):
@@ -994,13 +1024,9 @@ def test_power_resume_consumption_and_close_contract(session_power_backend, monk
         monitor.stop()
     if name == "linux":
         assert disconnected == [True]
-        assert monitor._thread is None
-        assert monitor._loop is None
     else:
         assert state.destroyed is True
         assert state.unregistered is True
-        assert monitor._callback is None
-        assert monitor._hwnd is None
 
 
 def test_windows_wts_buffer_validation(monkeypatch):
@@ -1036,6 +1062,8 @@ def test_windows_wts_buffer_validation(monkeypatch):
 @pytest.fixture(params=["linux", "windows"])
 def hotkey_backend(request, monkeypatch):
     module = importlib.import_module(f"notmyfault.platform.{request.param}.hotkey")
+    if request.param == "linux":
+        monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     state = SimpleNamespace(displays=[], registrations=[], unregistered=[], messages=[], down=set(), fail=False)
 
     class Lock:

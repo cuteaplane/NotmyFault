@@ -150,8 +150,19 @@ class ProbeStructureTests(unittest.TestCase):
                 patch("notmyfault.platform.linux.desktop.desktop_environment", return_value="unknown"), \
                 patch("notmyfault.platform._run.shutil.which", side_effect=which):
             power = linux_probes.PROBES[capabilities.DISPLAY_POWER]()
+            idle = linux_probes.PROBES[capabilities.IDLE_QUERY]()
         self.assertFalse(power["available"])
         self.assertIn("Wayland", power["reason"])
+        self.assertTrue(idle["available"])
+        self.assertTrue(idle["degraded"])
+        self.assertEqual(idle["backend"], "freedesktop-ScreenSaver.GetSessionIdleTime")
+
+        with patch("notmyfault.platform.linux.desktop.session_type", return_value="wayland"), \
+                patch("notmyfault.platform.linux.desktop.desktop_environment", return_value="unknown"), \
+                patch("notmyfault.platform._run.shutil.which", side_effect=lambda name: "/usr/bin/xprintidle" if name == "xprintidle" else None):
+            idle_missing = linux_probes.PROBES[capabilities.IDLE_QUERY]()
+        self.assertFalse(idle_missing["available"])
+        self.assertIn("gdbus", idle_missing["reason"])
 
     def test_wayland_screen_capture_requires_portal_client(self):
         with patch("notmyfault.platform.linux.desktop.session_type", return_value="wayland"), \

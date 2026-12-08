@@ -296,6 +296,10 @@ class Desktop(_Domain):
     ) -> dict:
         """创建快捷方式并返回 shortcut_path"""
 
+    @_op(ids.DESKTOP_NOTIFY)
+    def notify(self, title: str, message: str = "") -> None:
+        """发送桌面通知"""
+
 
 _DOMAINS = (
     Clipboard, Keyboard, Audio, Media, Window, Display, Screen, Power, Session,
@@ -350,7 +354,9 @@ class Platform:
     def _backends(self) -> dict:
         name = notmyfault.platform.current()
         if name == "linux":
-            from notmyfault.platform.linux import BACKENDS
+            from notmyfault.platform.linux import BACKENDS, hyprland
+            if hyprland.active():
+                return {**BACKENDS, "window": hyprland.WindowBackend}
         elif name == "windows":
             from notmyfault.platform.windows import BACKENDS
         else:

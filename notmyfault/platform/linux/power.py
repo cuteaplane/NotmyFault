@@ -10,8 +10,8 @@ from notmyfault.platform.errors import (
     BackendInvalidError,
     BackendMissingError,
 )
+from notmyfault.platform.linux import privileged
 from notmyfault.platform.linux.session import SessionBackend
-
 
 _LINUX_POWER_PROFILES = {
     "balanced": "balanced",
@@ -36,6 +36,8 @@ class PowerBackend:
                 f"未知电源计划: {plan!r}"
                 "（可选: balanced/high_performance/power_saver）"
             )
+        if privileged.call("power.profile", profile):
+            return profile
         path = self._runner.which("powerprofilesctl")
         if not path:
             raise BackendMissingError("依赖缺失：电源计划需要 powerprofilesctl")
@@ -69,6 +71,8 @@ class PowerBackend:
             raise BackendInvalidError(f"不支持的系统电源操作: {action!r}")
         if not isinstance(force, bool):
             raise BackendInvalidError("force 必须为布尔值")
+        if action != "logoff" and not force and privileged.call(f"power.{action}"):
+            return
         executable = self._runner.which("loginctl" if action == "logoff" else "systemctl")
         if not executable:
             raise BackendMissingError("依赖缺失：系统电源操作需要 loginctl 或 systemctl")

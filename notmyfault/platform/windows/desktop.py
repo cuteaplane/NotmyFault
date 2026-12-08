@@ -8,7 +8,12 @@ import os
 from pathlib import Path
 
 from notmyfault.platform._run import default_runner, powershell_path, failed_detail
-from notmyfault.platform.errors import BackendFailedError, BackendInvalidError, BackendPermissionDeniedError
+from notmyfault.platform.errors import (
+    BackendFailedError,
+    BackendInvalidError,
+    BackendMissingError,
+    BackendPermissionDeniedError,
+)
 
 _POWERSHELL_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -160,3 +165,15 @@ class DesktopBackend:
         if result.returncode:
             raise BackendFailedError(f"创建快捷方式失败: {failed_detail(result)}")
         return {"shortcut_path": (result.stdout or "").strip()}
+
+    def notify(self, title: str, message: str = "") -> None:
+        if not isinstance(title, str) or not isinstance(message, str):
+            raise BackendInvalidError("通知标题和正文必须是字符串")
+        try:
+            from Win_toaster.show_notification import show_notification as show_windows_notification
+        except ImportError as error:
+            raise BackendMissingError("缺少 Windows 通知后端 Win_toaster") from error
+        try:
+            show_windows_notification(title, message)
+        except Exception as error:
+            raise BackendFailedError(f"Windows 通知发送失败: {error}") from error

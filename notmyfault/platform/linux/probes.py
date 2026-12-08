@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from notmyfault.platform import capabilities as ids
-from notmyfault.platform.capabilities import entry as _entry
 from notmyfault.platform._run import command_path
-from notmyfault.platform.linux import desktop, session
+from notmyfault.platform.capabilities import entry as _entry
+from notmyfault.platform.linux import desktop, hyprland, privileged, session
 
 
 def _command(*names: str) -> tuple[str | None, str | None]:
@@ -46,7 +46,25 @@ def _input_send() -> dict:
 
 def _input_global_hotkey() -> dict:
     if _wayland():
-        return _entry(False, None, "Wayland 不允许普通应用全局监听按键")
+        from importlib.util import find_spec
+        from notmyfault.platform._run import default_runner
+        from notmyfault.platform.errors import BackendError
+
+        path, _ = _command("gdbus")
+        if path and find_spec("dbus_next") is not None:
+            try:
+                result = default_runner.run([
+                    path, "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                    "--object-path", "/org/freedesktop/portal/desktop", "--method",
+                    "org.freedesktop.DBus.Properties.Get", "org.freedesktop.portal.GlobalShortcuts", "version",
+                ], timeout=2)
+                if result.returncode == 0:
+                    reason = ("需手动填写热键并在 Hyprland 中绑定 global 调度器"
+                              if hyprland.active() else "需手动填写热键并由桌面门户注册")
+                    return _entry(True, "GlobalShortcuts Portal", reason, degraded=True)
+            except BackendError:
+                pass
+        return _entry(False, None, "当前 Wayland 会话没有可用的全局热键门户")
     try:
         import Xlib  # noqa: F401
         return _entry(True, "Xlib-XGrabKey")
@@ -55,6 +73,9 @@ def _input_global_hotkey() -> dict:
 
 
 def _window_enumerate() -> dict:
+    if hyprland.active():
+        path, reason = _command("hyprctl")
+        return _entry(bool(path), path, reason)
     if _wayland():
         return _entry(False, None, "Wayland 不允许普通应用枚举其他应用窗口")
     path, reason = _command("wmctrl", "xdotool")
@@ -62,6 +83,9 @@ def _window_enumerate() -> dict:
 
 
 def _window_control() -> dict:
+    if hyprland.active():
+        path, reason = _command("hyprctl")
+        return _entry(bool(path), path, reason or "不支持最小化、隐藏和透明度", degraded=bool(path))
     if _wayland():
         return _entry(False, None, "Wayland 不允许普通应用控制其他应用窗口")
     wmctrl, reason = _command("wmctrl")
@@ -74,6 +98,9 @@ def _window_control() -> dict:
 
 
 def _window_pin() -> dict:
+    if hyprland.active():
+        path, reason = _command("hyprctl")
+        return _entry(bool(path), path, reason)
     if _wayland():
         return _entry(False, None, "Wayland 下没有统一的窗口置顶接口")
     path, reason = _command("wmctrl")
@@ -115,6 +142,8 @@ def _screen_ocr() -> dict:
 
 
 def _display_brightness() -> dict:
+    if ids.DISPLAY_BRIGHTNESS in privileged.operations():
+        return _entry(True, privileged.BACKEND)
     path, reason = _command("brightnessctl")
     return _entry(bool(path), path, reason)
 
@@ -169,6 +198,13 @@ def _session_lock() -> dict:
 
 def _idle_query() -> dict:
     backend, reason = session.idle_probe()
+    if backend == "freedesktop-ScreenSaver.GetSessionIdleTime":
+        return _entry(
+            True,
+            backend,
+            "非 GNOME/KDE 桌面是否提供 ScreenSaver 空闲接口在执行时检查",
+            degraded=True,
+        )
     return _entry(bool(backend), backend, reason)
 
 
@@ -178,6 +214,8 @@ def _tts() -> dict:
 
 
 def _power_profile() -> dict:
+    if ids.POWER_PROFILE in privileged.operations():
+        return _entry(True, privileged.BACKEND)
     path, reason = _command("powerprofilesctl")
     return _entry(bool(path), path, reason)
 
@@ -212,10 +250,16 @@ def _power_state() -> dict:
 
 
 def _power_system() -> dict:
-    for name in ("systemctl", "loginctl"):
-        path, reason = _command(name)
-        if not path:
-            return _entry(False, None, reason)
+    operations = privileged.operations() & {
+        "power.shutdown", "power.restart", "power.sleep", "power.hibernate",
+    }
+    missing = next((reason for path, reason in map(_command, ("systemctl", "loginctl")) if not path), None)
+    if operations:
+        actions = "、".join(sorted(operation.split(".")[1] for operation in operations))
+        fallback = f"其他操作受限：{missing}" if missing else "其他操作由 systemd-logind 处理"
+        return _entry(True, privileged.BACKEND, f"系统服务已授权：{actions}；{fallback}", degraded=bool(missing))
+    if missing:
+        return _entry(False, None, missing)
     return _entry(True, "systemd-logind", "系统授权和抑制器在执行时检查")
 
 
@@ -230,12 +274,19 @@ def _desktop_wallpaper() -> dict:
     elif desktop.desktop_environment() == "kde":
         path, reason = _command("plasma-apply-wallpaperimage")
     else:
-        return _entry(False, None, "当前桌面没有可用的壁纸后端")
+        path = desktop.dms_wallpaper_backend()
+        return _entry(bool(path), path, "仅支持填充样式" if path else "当前桌面没有可用的壁纸后端",
+                      degraded=bool(path))
     return _entry(bool(path), path, reason)
 
 
 def _desktop_shortcut() -> dict:
     return _entry(True, "desktop-entry", "自定义目录缺少接口参数，仅支持 desktop/start_menu/startup", degraded=True)
+
+
+def _desktop_notify() -> dict:
+    path, reason = _command("notify-send")
+    return _entry(bool(path), path, reason)
 
 
 PROBES = {
@@ -267,4 +318,5 @@ PROBES = {
     ids.WIFI_CONTROL: _wifi,
     ids.DESKTOP_WALLPAPER: _desktop_wallpaper,
     ids.DESKTOP_SHORTCUT: _desktop_shortcut,
+    ids.DESKTOP_NOTIFY: _desktop_notify,
 }

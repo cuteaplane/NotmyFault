@@ -39,7 +39,7 @@ def idle_probe() -> tuple[str | None, str | None]:
         return "kde-ScreenSaver.GetSessionIdleTime", None
     if gdbus:
         return "freedesktop-ScreenSaver.GetSessionIdleTime", None
-    if command_path("xprintidle"):
+    if desktop.session_type() != "wayland" and command_path("xprintidle"):
         return "xprintidle", None
     return None, "依赖缺失：空闲时间检测需要 gdbus（GNOME/KDE）或 xprintidle（X11）"
 
