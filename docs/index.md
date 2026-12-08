@@ -5,6 +5,8 @@
 ## 使用与规则
 
 - [Windows 安装、升级与卸载](windows-installer.md)
+- [Linux 安装、升级与卸载](linux-installer.md)
+- [Linux 系统服务](linux-platform-service.md)
 - [Dashboard 操作与恢复](dashboard-behavior.md)
 - [开发与运行](DEVELOPMENT.md)
 - [规则格式](rule-schema-v2.md)

@@ -6,7 +6,7 @@
 
 规则编辑统一为节点画布，补救流程直接在图中编排；新增等待、规则结束、目录静默等内置插件，并提供可选的 Dashboard 后台驻留。
 
-**不兼容更新**：规则使用 v2.1 平面图，旧条件树、动作数组和旧插件协议不再读取或转换。符合现行结构、编码、协议和签名要求的数据可以继续使用，具体变化见文末。
+**不兼容更新**：规则使用 v2.1 平面图，旧条件树、动作数组和旧插件协议不再读取或转换；启动入口改为 `engine.py` 和 `dashboard.py`，指向旧文件的快捷方式和脚本需要修改。符合现行结构、编码、协议和签名要求的数据可以继续使用，具体变化见文末。
 
 ### Dashboard：规则编辑与操作逻辑
 
@@ -70,6 +70,8 @@
 - 移除重复的“引擎已启动”托盘气泡，保留“NotmyFault 已加载”通知，并将 WinRT 通知创建与发送串行处理。
 - 移除 `EngineRunner._cleanup` 在 `self._tray.stop()` 之后无效的退出托盘通知调用。
 - Dashboard 移除插件索引入口；插件仍可通过本地 `.nmfp` 包安装。
+- 设置 → 系统与诊断在 Linux 下增加「Linux 系统服务」状态与安装入口，通过 `pkexec` 调用打包的安装助手启用 `notmyfault-platform.socket`。
+- Linux 桌面与引擎入口在启动前还原 Snap 版 VSCode 改写的 `*_VSCODE_SNAP_ORIG` 环境变量，并跳过仅适用于 Windows 的协议注册。
 
 ### 新增内置插件
 
@@ -111,6 +113,8 @@
 - 插件元数据类型错误返回具体校验结果，不再导致校验器抛出未处理异常。
 - 插件启停统一保存在 `config.disabled_plugins`，内置和用户插件共用；API 返回的 `enabled` 仅为计算后的显示状态。
 - 安全模式只保留 `strict` 和 `permissive`。strict 要求加密私钥；permissive 允许缺失或无效签名的插件降级加载，并保留警告。
+- `build.py verify` 新增 `--core` 选项，校验 `build.json` 签名与核心源码完整性清单。
+- Linux `.deb` 安装将本地私钥和公钥保存在用户配置目录的 `.private/` 下；`notmyfault init-keys` 生成的本地授权密钥仅用于本地插件副签和管理员规则密码校验，不用于校验 `build.json` 或内置插件签名。
 - 管理员规则审批覆盖补救路线、嵌套组及未连入主流程的有效图块，环境变量写操作纳入规则审批。
 - Wi-Fi 密码参数标记为敏感；Linux 通过命令行传递密码时提示其可见性。
 - 平台服务增加默认音频设备设置与图片文字识别接口；`recognize_image()` 调用本机 tesseract 识别已有图片。
@@ -139,13 +143,20 @@
 - CI 同时收集构建日志和子进程安装日志，便于定位安装阶段的错误。
 - 中断卸载后的用户资源检查改为核对文件内容，确认重试后仍保留用户文件。
 
+### Linux 安装包与系统服务
+
+- 新增 Ubuntu 26.04 amd64 `.deb` 构建脚本 `installer/linux/build_deb.py`、运行依赖声明、维护脚本（`postinst`、`prerm`、`postrm`）、Polkit 策略与启动入口（`/usr/bin/notmyfault`、`/usr/bin/nmf`、`notmyfault.desktop`）。
+- 新增可选 systemd 套接字激活服务 `NotmyFault Platform`（`notmyfault-platform.socket` 与 `notmyfault-platform@.service`），按 `/etc/notmyfault/platform.conf` 中的 UID 配置授权屏幕亮度、电源档位和系统电源操作。
+- `.deb` 入口以 `-E -s` 运行隔离的 Python 3.14 运行环境，隔离插件子进程和 Linux 开机自启配置沿用对应参数与系统命令入口；Linux 托盘右键菜单动态读取当前自启文件状态。
+- 非 GNOME/KDE 桌面的 `idle.query` 标记为部分可用，Wayland 会话不将 `xprintidle` 报告为可用空闲检测后端。
+
 ### 官网、文档与开发工具
 
 - 官网更新规则示意、运行记录、插件、安全与设置说明；演示开关不连接本机引擎。
 - 下载页保留下载链接与源码运行说明，移除额外的安装包版本提示，更新各页面文案。
 - 文档更新 v2.1 规则图、插件协议、数据引用和桌面窗口行为，修复步骤引用中的尖括号导致文档站构建失败的问题。
 - 基准工具改用原生规则图、现行插件接口和实际调度器，检查事件分发、步骤执行、规则重载、共享采样与隔离动作。
-- CI 增加 Ubuntu Python 检查，并定期保存 Windows 与 Linux 性能结果。
+- CI 增加 Ubuntu Python 检查和 Linux `.deb` 构建与安装检查工作流，并定期保存 Windows 与 Linux 性能结果。
 - 删除同步执行备用入口、重复插件加载包装、重复历史写入、未使用画布参数及 `.qoder` 项目配置。
 
 ### 不兼容变更
@@ -178,6 +189,11 @@
 - 移除 `normal` 安全模式，以及 `NOTMYFAULT_MODE` 的 `dev`、`develop` 取值。保留 `alpha` 对应 permissive，`stable`、`master` 对应 strict，环境变量只能提高安全等级。
 - 移除 `official-legacy` 和旧签名摘要格式。插件元数据使用 `signature_kind`，不再使用 `signature_source`、`signature_format`；移除 `inspection_report.signature` 和 `sign_plugin` 的 `json_name` 参数。
 - 安装器不再识别没有安装标记的旧目录，也不再读取 `installer-build.json`。
+
+#### 启动入口
+
+- `NOTMYFAULT.pyw` 改名为 `engine.py`，`dashboard.pyw` 改名为 `dashboard.py`。Windows 协议注册、快捷方式、Linux 自启文件、安装包清单与核心完整性校验使用新文件名，指向旧文件的快捷方式和脚本需要修改。
+- `.deb` 安装目录不包含 `.private/`。本地签名私钥与公钥由 `notmyfault init-keys` 写入 `$XDG_CONFIG_HOME/notmyfault/.private/`，该命令只支持 `--encrypt`，且不覆盖已有密钥。
 
 ## alpha-0.15.0
 

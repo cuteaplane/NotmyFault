@@ -47,7 +47,7 @@ npm install
 启动引擎：
 
 ```powershell
-python NOTMYFAULT.pyw
+python engine.py
 ```
 
 开发 Dashboard：
@@ -57,7 +57,7 @@ cd dashboard
 npm run dev
 ```
 
-源码版 `dashboard.pyw` 会比较源码、字体、构建配置和版本源码的修改时间；已有 `dist/index.html` 过期时重新运行 `npm run build`，构建失败不继续打开旧页面。发行包直接使用随包产物。静态页面禁止缓存，文件名带 hash 的资产允许长期缓存。
+源码版 `dashboard.py` 会比较源码、字体、构建配置和版本源码的修改时间；已有 `dist/index.html` 过期时重新运行 `npm run build`，构建失败不继续打开旧页面。发行包直接使用随包产物。静态页面禁止缓存，文件名带 hash 的资产允许长期缓存。
 
 提交前至少执行：
 
@@ -270,7 +270,7 @@ def run(meta, config, emit_event, shutdown_event):
 
 ## 7. API 后端
 
-桌面后台从 `NOTMYFAULT.pyw` 启动。入口先创建 `ApplicationPaths` 和 `SignedConfigStore`，再把同一个存储实例交给 `EngineRunner`、`create_engine()` 和 `create_api_server()`。引擎热重载使用这个实例读取 `rules.json`。API 不保存配置路径或规则路径的模块全局变量。
+桌面后台从 `engine.py` 启动。入口先创建 `ApplicationPaths` 和 `SignedConfigStore`，再把同一个存储实例交给 `EngineRunner`、`create_engine()` 和 `create_api_server()`。引擎热重载使用这个实例读取 `rules.json`。API 不保存配置路径或规则路径的模块全局变量。
 
 `notmyfault/host/api_server.py` 只装配应用并启动 Uvicorn。端点在六个 `routes_*.py` 中，HTTP 以外的处理在 `services/` 中。业务对象不导入 FastAPI 或 Starlette。
 
