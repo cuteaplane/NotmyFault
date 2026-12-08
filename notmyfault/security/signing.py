@@ -4,8 +4,9 @@ import struct
 from pathlib import Path
 from typing import Optional
 
-_PRIVATE_DIR = Path(__file__).resolve().parents[2] / ".private"
-PRIVATE_KEY_FILE = _PRIVATE_DIR / "signing_private_key.pem"
+from notmyfault.application_paths import ApplicationPaths
+
+PRIVATE_KEY_FILE = ApplicationPaths.default().plugin_private_key_file
 
 
 def _get_crypto():

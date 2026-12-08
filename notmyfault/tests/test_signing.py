@@ -78,6 +78,39 @@ def test_unpinned_key_file_does_not_add_a_trusted_signer(tmp_path, monkeypatch):
     assert not signing.verify_file(target)
 
 
+def test_deb_local_key_authorizes_user_actions_but_not_build_signatures(tmp_path, monkeypatch, capsys):
+    import build
+    from notmyfault import application_paths
+    from notmyfault.security import signing_keys
+
+    prefix = tmp_path / "app"
+    prefix.mkdir()
+    paths = application_paths.ApplicationPaths(tmp_path / "config", prefix / "notmyfault", prefix)
+    monkeypatch.setattr(application_paths.sys, "platform", "linux")
+    monkeypatch.setattr(application_paths, "DEB_APP_ROOT", prefix.resolve())
+    monkeypatch.setattr(application_paths.ApplicationPaths, "default", lambda: paths)
+    monkeypatch.setattr(build, "ROOT", prefix)
+    monkeypatch.setenv("NOTMYFAULT_SIGNING_PASSPHRASE", "temporary-password")
+
+    build.cmd_init_keys({"encrypt": True})
+    init_output = capsys.readouterr().out
+    assert "--pin" not in init_output
+    assert str(paths.plugin_public_key_file) in init_output
+    assert not (prefix / ".private").exists()
+    key = signing.load_private_key(paths.plugin_private_key_file, password="temporary-password")
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    assert public == paths.plugin_public_key_file.read_bytes()
+    assert public in signing_keys.get_local_authorization_keys()
+    target = prefix / "build.json"
+    target.write_bytes(b"{}")
+    signing.sign_file(target, key)
+    assert not signing.verify_file(target)
+
+    build.cmd_version({})
+    version_output = capsys.readouterr().out
+    assert f"私钥: OK {paths.plugin_private_key_file}" in version_output
+
+
 def test_build_unlock_removes_password_before_signing(tmp_path, monkeypatch):
     import build
 

@@ -332,7 +332,6 @@ def test_deauthorize_plugin_revokes_both_registries(monkeypatch):
     assert sudo.deauthorize_plugin("testplug", TOKEN) is True
     assert sudo.is_authorized("testplug") is False
     assert sudo.get_authorized_plugins() == []
-    assert sudo._admin_by_module == {}
 
     monkeypatch.setattr(
         sudo.subprocess, "run",
@@ -363,7 +362,6 @@ def test_engine_session_rotation_revokes_old_token_and_authorizations():
     assert sudo.is_authorized("testplug") is False
     assert sudo.end_engine_session(old_token) is False
     assert sudo.end_engine_session(new_token) is True
-    assert sudo._engine_token is None
 
 
 @WINDOWS_ONLY

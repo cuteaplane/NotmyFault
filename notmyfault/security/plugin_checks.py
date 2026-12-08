@@ -115,9 +115,9 @@ def validate_plugin_signature(root: Path, meta: dict, origin: str, mode: Securit
             raise ValueError("声明了 'admin' 权限但未使用官方签名")
     elif origin == "user" and kind == "author":
         from notmyfault.security.signing import verify_author_key_counter_signature
-        from notmyfault.security.signing_keys import get_public_keys
+        from notmyfault.security.signing_keys import get_local_authorization_keys
 
-        if not verify_author_key_counter_signature(root, get_public_keys()):
+        if not verify_author_key_counter_signature(root, get_local_authorization_keys()):
             raise ValueError("作者公钥缺少有效的本地副签")
     return kind
 

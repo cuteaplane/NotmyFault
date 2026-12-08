@@ -2,8 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 
 from notmyfault.platform.platform_support import get_config_dir
+
+DEB_APP_ROOT = Path("/usr/lib/notmyfault/app")
+
+
+def is_deb_installation(project_root: Path) -> bool:
+    return sys.platform.startswith("linux") and project_root.resolve() == DEB_APP_ROOT
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +74,8 @@ class ApplicationPaths:
 
     @property
     def private_dir(self) -> Path:
-        return self.project_root / ".private"
+        base = self.config_dir if is_deb_installation(self.project_root) else self.project_root
+        return base / ".private"
 
     @property
     def plugin_private_key_file(self) -> Path:
