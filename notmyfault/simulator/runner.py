@@ -75,13 +75,12 @@ class SimulatedRunner:
             config["rules"] = copy.deepcopy(_SIM_DEMO_RULES)
         self._store = _SimulationRulesStore(config.get("rules", []))
         try:
-            self.engine = AutomationEngine(config, on_event=self._on, rules_store=self._store)
+            self.engine = AutomationEngine(config, on_event=self._on, rules_store=self._store,
+                                           alert_user=lambda *args, **kwargs: None)
         except Exception:
             self._store.close()
             self._store = None
             raise
-        self.engine._alert_user = lambda *a, **kw: None
-        self.engine._workflow_executor._action_resolver = None
         for rule in config.get("rules", []):
             for event in get_all_rule_events(rule):
                 self.engine.triggers_meta[event["type"]] = {"semantic": "state"}
@@ -97,7 +96,7 @@ class SimulatedRunner:
     def emit(self, tid, payload=None):
         if self.engine:
             self.engine.emit_event(tid, payload or {})
-            if not self.engine._run_manager.wait_for_idle(timeout=5):
+            if not self.engine.wait_for_idle(timeout=5):
                 raise TimeoutError("模拟动作未能在 5 秒内完成")
             if not self.engine.events.flush():
                 raise TimeoutError("模拟事件未能在 5 秒内处理完毕")
@@ -108,7 +107,7 @@ class SimulatedRunner:
     def stop(self):
         if self.engine:
             self.engine.shutdown()
-            if not self.engine._shutdown_clean:
+            if not self.engine.shutdown_clean:
                 raise RuntimeError("模拟引擎尚未完全停止")
             self.engine = None
         if self._store is not None:
