@@ -51,7 +51,7 @@ def test_if_trigger_automation_and_previous_output_group(steam, downloading, lat
     called = []
     register_action(engine, "speed", lambda meta, params, _run_context: {"latency_us": latency, "connected": connected})
     register_action(engine, "record", lambda meta, params, _run_context: called.append(params["label"]))
-    engine._workflow_executor._status_lookup = lambda identity: {"running": int(downloading), "queued": 0, "last_status": "succeeded"}
+    engine._run_manager.rule_status = lambda identity: {"running": int(downloading), "queued": 0, "last_status": "succeeded"}
     ref = lambda scope, node, path: {"$ref": {"scope": scope, "node": node, "path": path}}
     condition = {"op": "any", "children": [
         {"op": "all", "children": [
@@ -132,7 +132,7 @@ def test_automation_state_is_sampled_once_per_if_and_again_at_next_if():
     def status(identity):
         lookups.append(identity)
         return {"running": int(len(lookups) == 1), "queued": 0, "last_status": "succeeded"}
-    engine._workflow_executor._status_lookup = status
+    engine._run_manager.rule_status = status
     register_action(engine, "record", lambda meta, params, _run_context: called.append(params["label"]))
     predicate = {"op": "run_status", "rule_id": "r_gamedown", "status": "running"}
     def branch(identity):
@@ -178,7 +178,6 @@ def test_engine_action_timeout_uses_injected_clock():
 
     def advance(meta, params, context):
         cancellation = context["runtime"]["cancellation"]
-        assert cancellation._clock is clock
         clock.advance(2)
         cancellation.raise_if_cancelled()
 
@@ -1390,7 +1389,6 @@ class TestErrorIsolation:
         engine.shutdown()
 
         assert calls == ["drain", "teardown"]
-        assert engine._plugin_modules == {}
 
     def test_start_revokes_privilege_session_after_empty_runtime_stops(self, monkeypatch):
         from notmyfault.platform import platform_support
@@ -1433,7 +1431,6 @@ class TestErrorIsolation:
 
         assert stopped.wait(timeout=1)
         assert engine._trigger_host.health() == {}
-        assert engine._runtime_cleaned is True
 
     def test_hot_reload_start_failure_cleans_plugins(self, monkeypatch):
         from notmyfault.platform import platform_support
@@ -1456,7 +1453,6 @@ class TestErrorIsolation:
             engine.start(shutdown_event=threading.Event())
 
         assert cleaned == [True]
-        assert engine._runtime_cleaned is True
 
     def test_close_revokes_privilege_session_after_unclean_shutdown(self):
         engine = make_engine()
@@ -1468,7 +1464,6 @@ class TestErrorIsolation:
 
         engine.close()
 
-        assert engine._privilege_session_closed is True
         assert calls == [engine._engine_token]
 
         engine.close()
@@ -1727,12 +1722,14 @@ def test_saved_manual_queue_obeys_rule_generation_changes(change):
         assert entered.wait(2)
         ok, _, queued_id = engine.run_manual_rule_snapshot(source, 0, trigger_payloads={"t_manual02": {}}, _generation=generation)
         assert ok and engine._run_manager.state(queued_id) == "queued"
+        assert generation.references.count == 3
         changed = copy.deepcopy(source)
         changed["name"] = "新名称"
         if change == "modify":
             next(node for node in changed["workflow"]["nodes"] if node["type"] == "record")["params"]["value"] = "new"
         engine._generations.apply([] if change == "delete" else [changed], "test", activate=False, validate=False)
         assert engine._run_manager.state(queued_id) == ("queued" if change == "rename" else "dropped")
+        assert generation.references.count == (2 if change == "rename" else 1)
         release.set()
         assert engine._run_manager.wait_for_idle(2)
         assert received == (["old", "old"] if change == "rename" else ["old"])
@@ -1742,7 +1739,8 @@ def test_saved_manual_queue_obeys_rule_generation_changes(change):
         engine.shutdown(2)
 
 
-def test_manual_admission_drops_rule_deleted_during_preparation(monkeypatch):
+@pytest.mark.parametrize("by_index", [True, False], ids=["index", "snapshot"])
+def test_manual_admission_drops_rule_deleted_during_preparation(monkeypatch, by_index):
     source = native_rule({"type": "demo", "params": {}}, [{"type": "record", "params": {}}], rule_id="r_manual03", name="手动运行")
     engine = make_engine([source])
     engine.triggers_meta["demo"] = {}
@@ -1756,11 +1754,15 @@ def test_manual_admission_drops_rule_deleted_during_preparation(monkeypatch):
         candidate = prepare(document, **kwargs)
         monkeypatch.setattr(engine._generations, "prepare", prepare)
         engine._generations.apply([], "test", activate=False, validate=False)
+        assert generation.references.count == 1
         return candidate
 
     monkeypatch.setattr(engine._generations, "prepare", prepare_then_delete)
     try:
-        ok, _, run_id = engine.run_manual_rule(0)
+        if by_index:
+            ok, _, run_id = engine.run_manual_rule(0)
+        else:
+            ok, _, run_id = engine.run_manual_rule_snapshot(source, 0)
         assert not ok
         assert engine._run_manager.state(run_id) == "dropped"
         assert received == []

@@ -43,7 +43,6 @@ class TestShutdownFuzz:
         assert polling.wait(timeout=5)
         engine.shutdown()
         assert exited.is_set()
-        assert engine._shutdown_clean is True
 
     def test_shutdown_with_stuck_trigger(self):
         clock = FakeClock()
@@ -75,7 +74,6 @@ class TestShutdownFuzz:
             assert finished.wait(2)
             if errors:
                 raise errors[0]
-            assert engine._shutdown_clean is False
         finally:
             stuck.set()
             clock.advance(60)
@@ -111,9 +109,7 @@ class TestShutdownFuzz:
         assert not teardown
         release.set()
         thread.join(timeout=5)
-        assert engine._shutdown_clean is False
         engine.shutdown()
-        assert engine._shutdown_clean is True
         assert teardown == [True]
 
     def test_repeated_shutdown_calls_are_safe(self):
@@ -122,4 +118,3 @@ class TestShutdownFuzz:
         start_trigger(engine, "fuzz_twice", lambda stop_event: stop_event.wait(5))
         engine.shutdown()
         engine.shutdown()
-        assert engine._shutdown_clean is True

@@ -1,5 +1,7 @@
 from copy import deepcopy
 
+from notmyfault.core.graph_runtime import graph_state
+
 
 def trigger_rule(identity, name, plugin, params=None, *, trigger_id=None):
     source = {
@@ -85,9 +87,10 @@ def execute_runtime(engine, key, rule, name, context):
     program = CanvasProgram(rule)
     roots = program.roots()
     if roots:
-        context['_entry_root'] = roots[0]
+        state = graph_state(context)
+        state.entry_root = roots[0]
         if program.nodes[roots[0]]['type'] == 'trigger':
-            context['_entry_choices'] = {roots[0]: 'event'}
+            state.entry_choices = {roots[0]: 'event'}
     run_id = context.setdefault('run', {}).setdefault('id', f'run_{uuid4().hex}')
     terminal = threading.Event()
     completed = {}

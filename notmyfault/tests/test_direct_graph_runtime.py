@@ -8,6 +8,7 @@ from notmyfault.core.clock import FakeClock
 from notmyfault.core.condition_runtime import ConditionRuntime
 from notmyfault.core.diagnostics import Diagnostics
 from notmyfault.core.runtime_rules import prepare_rules
+from notmyfault.core.graph_runtime import graph_state
 from notmyfault.core.workflow import build_context
 from notmyfault.core.workflow_executor import WorkflowExecutor
 from notmyfault.core.rules import validate_rule_structure
@@ -53,8 +54,9 @@ def execute(rule, calls, *, repair_fails=False):
     events = prepared.runtime.match_and_take(rule['rule_id'], compiled.source, 'signal', {})
     context = build_context(rule['name'], 'signal', {}, events, rule['rule_id'], 'run_direct')
     prepared.prepare_context(compiled.source, context)
-    context['_entry_root'] = events[0]['root_id']
-    context['_entry_choices'] = {'a_source0001': 'event'}
+    state = graph_state(context)
+    state.entry_root = events[0]['root_id']
+    state.entry_choices = {'a_source0001': 'event'}
     emitted = []
     executor = WorkflowExecutor(actions_meta=lambda: metadata, actions_funcs=lambda: {'task': task, 'repair': repair, 'after': after},
         plugin_modules=lambda: {name: SimpleNamespace(run_with_context=runner) for name, runner in {'task': task, 'repair': repair, 'after': after}.items()},

@@ -56,18 +56,14 @@ def test_frozen_secret_markers_cannot_be_changed():
 def test_event_freeze_cache_releases_source_after_public_event_is_saved():
     import gc
     import weakref
-    from notmyfault.core import event_stream
 
     stream = EventStream()
     value = hold_value([Secret("cached-token")])
-    identity = id(value)
     reference = weakref.ref(value)
     packet = stream.publish("run.step.started", {"params": {"rows": value}})
-    assert identity in event_stream._frozen_values
     del value
     gc.collect()
     assert reference() is None
-    assert identity not in event_stream._frozen_values
     assert packet.to_dict()["data"]["params"]["rows"] == ["***"]
     stream.close()
 

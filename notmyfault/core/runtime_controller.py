@@ -153,7 +153,7 @@ class RuntimeController:
                     previous.shutdown(timeout=_STALE_CLEANUP_TIMEOUT)
                 except Exception as exc:
                     engine_error("engine_stale_cleanup_failed", reason=str(exc), error_type=type(exc).__name__)
-                if not getattr(previous, "_shutdown_clean", True):
+                if not getattr(previous, "shutdown_clean", True):
                     return False
             with self._lifecycle_lock:
                 self._current_engine = None
@@ -224,7 +224,7 @@ class RuntimeController:
             with self._lifecycle_lock:
                 is_current_generation = generation == self._generation
                 if is_current_generation:
-                    clean = getattr(self._current_engine, "_shutdown_clean", True)
+                    clean = getattr(self._current_engine, "shutdown_clean", True)
                     if clean:
                         self._current_engine = None
                     else:
@@ -266,7 +266,7 @@ class RuntimeController:
             engine = self._current_engine
         if engine is not None:
             engine.shutdown(timeout=max(0.0, deadline - time.monotonic()))
-            if not getattr(engine, "_shutdown_clean", True):
+            if not getattr(engine, "shutdown_clean", True):
                 return False
         with self._lifecycle_lock:
             if generation != self._generation:

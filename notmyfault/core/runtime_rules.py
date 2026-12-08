@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from notmyfault.core.compiled_rules import CompiledRule, compile_rule, digest, freeze
 from notmyfault.core.rule_model import _RULE_ID_RE
@@ -21,18 +25,33 @@ from notmyfault.core.variables import resolve_trigger_constants
 from notmyfault.values import hold_value
 
 
+if TYPE_CHECKING:
+    from notmyfault.core.generation_manager import Generation
+    from notmyfault.core.plugin_runtime import PluginSnapshot
+
+
+class BindingContextTemplate(TypedDict):
+    constants: Mapping[str, object]
+    variables: Mapping[str, object]
+    _binding_types: Mapping[str, Mapping[str, object]]
+    _variable_definitions: Mapping[str, Mapping[str, object]]
+    _type_registry: TypeRegistry
+    _variables_initialized: Literal[True]
+    _trigger_configs: Mapping[str, Mapping[str, object]]
+
+
 @dataclass
 class PreparedRules:
     rules: list[dict]
     registry: TypeRegistry
-    contexts: dict[str, dict]
+    contexts: dict[str, BindingContextTemplate]
     trigger_params: dict[str, list[dict]]
     event_types: dict[str, dict]
-    compiled: dict[str, CompiledRule] = field(default_factory=dict)
-    event_index: dict[str, tuple[CompiledRule, ...]] = field(default_factory=dict)
+    compiled: Mapping[str, CompiledRule] = field(default_factory=dict)
+    event_index: Mapping[str, tuple[CompiledRule, ...]] = field(default_factory=dict)
     document_digest: str = ""
-    generation: object | None = None
-    plugins: object | None = None
+    generation: Generation | None = None
+    plugins: PluginSnapshot | None = None
     total: int = 0
     issues: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[tuple[str, str]] = field(default_factory=list)
@@ -43,15 +62,24 @@ class PreparedRules:
     validated: bool = False
     input_rules: tuple[dict, ...] = ()
 
+    @cached_property
+    def subscription_counts(self) -> Mapping[tuple[str, str], int]:
+        return MappingProxyType(Counter(
+            (subscription.trigger_id, subscription.fingerprint)
+            for rule in self.compiled.values()
+            for subscription in rule.subscriptions
+        ))
+
     def __len__(self):
         return len(self.rules)
 
-    def prepare_context(self, rule, context):
-        template = self.contexts[rule_key(rule)]
+    def prepare_context(self, rule: Mapping[str, Any], context: MutableMapping[str, Any]) -> None:
+        identity = rule_key(rule)
+        template = self.contexts[identity]
         context.update(template)
         context["variables"] = dict(template["variables"])
         context["_binding_types"] = dict(template["_binding_types"])
-        compiled = self.compiled[rule_key(rule)]
+        compiled = self.compiled[identity]
         context["_compiled_refs"] = compiled.references
         context["_compiled_rule"] = compiled
         context["_generation"] = self.generation
@@ -60,7 +88,7 @@ class PreparedRules:
         protect_context_inputs(context, self.plugins.triggers_meta if self.plugins is not None else self.trigger_metadata, self.registry)
 
 
-def rule_key(rule):
+def rule_key(rule: Mapping[str, Any]) -> str:
     return rule["rule_id"]
 
 
@@ -94,13 +122,14 @@ def validate_rule_identifiers(rules):
 
 
 def prepare_rules(rules, triggers_meta, actions_meta, *, validate=True, resolve_trigger=None, plugin_digests=None, clock=None,
-                  previous=None):
+                  previous: PreparedRules | None = None) -> PreparedRules:
     validate_rule_identifiers(rules)
     normalized = normalize_rule_input(rules) if validate else normalize_rules(rules)
     reuse = (previous is not None and previous.plugins is not None
              and previous.plugins.digests == plugin_digests and (previous.validated or not validate))
     registry = previous.registry if reuse else TypeRegistry.from_plugins(triggers_meta, actions_meta)
-    prepared, contexts = [], {}
+    prepared = []
+    contexts: dict[str, BindingContextTemplate] = {}
     input_digests, reused, cached_warnings = {}, {}, {}
     issues, warnings = [], []
     trigger_ready = {}
@@ -149,7 +178,7 @@ def prepare_rules(rules, triggers_meta, actions_meta, *, validate=True, resolve_
                 )}
                 _fill_owner_rule_id(protected_leaf, meta, resolved)
                 protected_configs[leaf["binding_id"]] = hold_value(protected_leaf["params"])
-            context = {"_trigger_configs": hold_value(protected_configs)}
+            context: dict[str, Any] = {"_trigger_configs": hold_value(protected_configs)}
             prepare_binding_context(resolved, context, triggers_meta, actions_meta, registry=registry)
             if resolve_trigger is not None:
                 for leaf in iter_rule_event_nodes(resolved):
@@ -165,8 +194,15 @@ def prepare_rules(rules, triggers_meta, actions_meta, *, validate=True, resolve_
                 raise
             issues.append((rule["name"], str(error)))
             continue
-        contexts[rule_key(resolved)] = {key: value if key == "_type_registry" else hold_value(value, blobs=False)
-                                      for key, value in context.items()}
+        contexts[identity] = {
+            "constants": context["constants"],
+            "variables": hold_value(context["variables"], blobs=False),
+            "_binding_types": hold_value(context["_binding_types"], blobs=False),
+            "_variable_definitions": hold_value(context["_variable_definitions"], blobs=False),
+            "_type_registry": registry,
+            "_variables_initialized": context["_variables_initialized"],
+            "_trigger_configs": context["_trigger_configs"],
+        }
         prepared.append(resolved)
     result = PreparedRules(
         rules=prepared,

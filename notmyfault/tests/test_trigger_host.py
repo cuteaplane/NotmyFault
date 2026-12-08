@@ -290,6 +290,7 @@ def test_system_startup_keeps_boot_marker_across_engine_restart():
     try:
         first.triggers_meta["system_startup"] = meta
         first.triggers_funcs["system_startup"] = module.run
+        first._plugin_modules["system_startup"] = module
         first._trigger_host._dispatch = lambda *args, **kwargs: events.append("first")
         apply(first, [source])
         wait_for(lambda: next(iter(first._trigger_host._instances.values())).status == "stopped")
@@ -299,6 +300,7 @@ def test_system_startup_keeps_boot_marker_across_engine_restart():
         second = create_test_engine({"rules": []}, rules_store=first._rules_store)
         second.triggers_meta["system_startup"] = meta
         second.triggers_funcs["system_startup"] = module.run
+        second._plugin_modules["system_startup"] = module
         second._trigger_host._dispatch = lambda *args, **kwargs: events.append("second")
         apply(second, [source])
         wait_for(lambda: next(iter(second._trigger_host._instances.values())).status == "stopped")
@@ -412,11 +414,12 @@ def test_engine_injected_clock_drives_startup_rule_and_event_timestamps():
     engine = create_test_engine({"rules": []}, on_event=sink, clock=clock)
     engine.triggers_meta["system_startup"] = meta
     engine.triggers_funcs["system_startup"] = module.run
+    engine._plugin_modules["system_startup"] = module
     try:
         apply(engine, [rule(trigger="system_startup", config={"delay_seconds": 5})])
         while True:
             name, timeout = clock.waits.get(timeout=2)
-            if name.startswith("Trigger-"):
+            if name == "TriggerRestarts" and timeout is not None:
                 assert timeout == 1
                 break
         assert not succeeded.is_set()

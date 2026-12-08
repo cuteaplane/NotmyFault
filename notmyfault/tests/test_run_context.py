@@ -6,6 +6,7 @@ import pytest
 from notmyfault.core.bindings import resolve_value
 from notmyfault.core.run_context import RunState, referenced_context
 from notmyfault.core.runtime_rules import prepare_rules
+from notmyfault.core.variables import assign_variable
 from notmyfault.core.workflow import build_context
 from notmyfault.plugin_api import Blob, RunContext, Secret
 from notmyfault.tests.api_support import create_test_engine
@@ -14,6 +15,21 @@ from notmyfault.values import BLOB_THRESHOLD, allow_secrets
 from notmyfault.values import hold_value
 from notmyfault.core.type_registry import TypeRegistry
 from notmyfault.core.data_types import DataTypeError
+
+
+def test_runs_using_the_same_binding_template_keep_separate_variables():
+    rule = trigger_rule("r_shared01", "规则", "signal")
+    rule["variables"] = [{"id": "v_count001", "name": "计数", "value_type": "int", "initial": 1}]
+    prepared = prepare_rules([rule], {"signal": {}}, {}, validate=False)
+    first = build_context(rule["name"], "signal", {}, [])
+    second = build_context(rule["name"], "signal", {}, [])
+    prepared.prepare_context(rule, first)
+    prepared.prepare_context(rule, second)
+
+    assign_variable("v_count001", 2, first)
+
+    assert first.view(None)["variables"]["v_count001"] == 2
+    assert second.view(None)["variables"]["v_count001"] == 1
 
 
 def test_run_state_separates_private_keys_from_public_view():

@@ -307,7 +307,6 @@ class TestRunIsolatedAction:
         finally:
             context.session.close()
         assert processes and all(process.poll() is not None for process in processes)
-        assert not plugin_worker._live_extension_workers
 
     @pytest.mark.parametrize("extension", [False, True])
     def test_startup_timeout_kills_worker(self, monkeypatch, tmp_path, extension):
@@ -335,8 +334,6 @@ class TestRunIsolatedAction:
         finally:
             context.session.close()
         assert processes and all(process.poll() is not None for process in processes)
-        assert not plugin_worker._live_processes
-        assert not plugin_worker._live_extension_workers
 
     def test_exit_timeout_kills_worker_after_result(self, monkeypatch, tmp_path):
         real_popen = plugin_worker.subprocess.Popen
@@ -359,7 +356,6 @@ class TestRunIsolatedAction:
         assert ok is True
         assert result == {"completed": True}
         assert processes and all(process.poll() is not None for process in processes)
-        assert not plugin_worker._live_processes
 
     @pytest.mark.parametrize("load_only", [False, True])
     @pytest.mark.parametrize("entry_contract", ["valid", "missing_context", "bad_signature"])

@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from notmyfault.core.data_types import DataTypeError, copy_value
 from notmyfault.core.value_codec import decode_value, encode_value
 from notmyfault.platform.errors import PlatformServiceError
+from notmyfault.platform.platform_support import _python_isolation_flags
 
 
 STARTUP_TIMEOUT = 10.0
@@ -155,6 +156,10 @@ def _read_protocol(stream, messages: queue.Queue, max_line: int = MAX_PROTOCOL_L
                 pass
 
 
+def _worker_command() -> list[str]:
+    return [sys.executable, *_python_isolation_flags(), "-X", "utf8", str(_WORKER_MAIN)]
+
+
 def run_isolated_action(
     entry: str,
     entry_sha256: str,
@@ -188,7 +193,7 @@ def run_isolated_action(
         "data_types": context["_type_registry"].snapshot() if context.get("_type_registry") is not None else {},
     }
     process = subprocess.Popen(
-        [sys.executable, "-X", "utf8", str(_WORKER_MAIN)],
+        _worker_command(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -263,7 +268,7 @@ class ExtensionWorker:
         self._closed = False
         self._write_lock = threading.Lock()
         self._process = subprocess.Popen(
-            [sys.executable, "-X", "utf8", str(_WORKER_MAIN)],
+            _worker_command(),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", cwd=str(_PROJECT_ROOT),
         )

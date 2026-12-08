@@ -15,6 +15,7 @@ from notmyfault.core.compiled_rules import compile_rule
 from notmyfault.core.type_registry import TypeRegistry
 from notmyfault.core.runtime_rules import prepare_rules
 from notmyfault.core.run_manager import RunManager, RunSuspension
+from notmyfault.core.graph_runtime import graph_state, graph_state_of
 from notmyfault.core.workflow import build_context
 from notmyfault.core.workflow_executor import WorkflowExecutor
 from notmyfault.core.canvas_workflow import validate_canvas_graph
@@ -76,7 +77,7 @@ def trigger(identity, kind='start', parent=None, params=None):
     return node
 
 
-def setup(rule, clock=None, record=None, *, actions=None, extra_functions=None):
+def setup(rule, clock=None, record=None, *, actions=None, extra_functions=None, status_lookup=None):
     records, events = [], []
     source = rule
     action_metadata = ACTIONS if actions is None else actions
@@ -97,7 +98,8 @@ def setup(rule, clock=None, record=None, *, actions=None, extra_functions=None):
     modules = {name: SimpleNamespace(run_with_context=lambda meta, params, context, name=name: functions[name](meta, params, context)) for name in functions}
     executor = WorkflowExecutor(actions_meta=lambda: action_metadata, triggers_meta=lambda: TRIGGERS,
         actions_funcs=lambda: functions, plugin_modules=lambda: modules, diagnostics=Diagnostics(),
-        shutdown_event=lambda: None, on_event=lambda kind, data: events.append((kind, data)), clock=clock)
+        shutdown_event=lambda: None, on_event=lambda kind, data: events.append((kind, data)),
+        clock=clock, status_lookup=status_lookup)
     return source, context, observer, executor, records, events
 
 
@@ -572,8 +574,9 @@ def test_entry_route_is_fixed_before_queue_and_late_event_counts_only_middle_gro
         'edges': [edge('a_watch_start01', 'a_block01', 'event')]}}
     try:
         block_context = build_context('占用', 'start', {}, [], 'r_block001', 'run_block')
-        block_context['_entry_root'] = 'a_watch_start01'
-        block_context['_entry_choices'] = {'a_watch_start01': 'event'}
+        block_state = graph_state(block_context)
+        block_state.entry_root = 'a_watch_start01'
+        block_state.entry_choices = {'a_watch_start01': 'event'}
         manager.submit('block', blocking, '占用执行线程', block_context)
         assert entered.wait(3)
         engine.emit_event('start', {'value': 1})
@@ -788,9 +791,14 @@ def _download_graph():
     ('priority', (True, 180000), (True, 35000), [('steam', 1), ('steam', 0)], None, ['capture', 'skip_repair', 'resume'], 'running'),
 ])
 def test_download_workflow_runs_six_scenarios_through_production_executor(scenario, initial, repair, before_events, late_event, expected, status):
-    source, context, observer, executor, records, events = setup(_download_graph())
-    executor._status_lookup = lambda identity: {'running': 1, 'queued': 0, 'last_status': 'succeeded'}
-    executor._actions_funcs()['speed'] = lambda meta, params, context: {'connected': (initial if params['phase'] == 'first' else repair)[0], 'latency': (initial if params['phase'] == 'first' else repair)[1]}
+    def speed(meta, params, context):
+        connected, latency = initial if params['phase'] == 'first' else repair
+        return {'connected': connected, 'latency': latency}
+
+    source, context, observer, executor, records, events = setup(
+        _download_graph(), extra_functions={'speed': speed},
+        status_lookup=lambda identity: {'running': 1, 'queued': 0, 'last_status': 'succeeded'},
+    )
     for kind, value in before_events:
         observer.record(kind, {'value': value})
     outcome = executor.execute_workflow('one', source, source['name'], context)
@@ -873,7 +881,7 @@ def test_late_sensitive_event_remains_masked_through_assignment_and_group_export
     engine._run_manager._execute = execute
     try:
         engine.emit_event('start', {'value': 1})
-        eventually(lambda: any(context.get('_graph_execution') is not None for context in contexts))
+        eventually(lambda: any((state := graph_state_of(context)) is not None and state.execution is not None for context in contexts))
         engine.emit_event('steam', {'token': 'late-secret'})
         assert engine._run_manager.wait_for_idle(3)
         assert engine.events.flush()
@@ -910,7 +918,7 @@ def test_group_export_failure_records_failed_step_and_closed_generator():
     assert executor.execute_workflow('one', source, source['name'], context).status == 'failed'
     assert context['steps']['a_outer01']['status'] == 'failed'
     assert any(kind == 'run.step.failed' and data['step_id'] == 'a_outer01' for kind, data in events)
-    assert '_graph_execution' not in context
+    assert graph_state_of(context) is None or graph_state_of(context).execution is None
 
 
 def test_nested_cancellation_records_all_open_groups_and_clears_execution_position():
@@ -932,8 +940,8 @@ def test_nested_cancellation_records_all_open_groups_and_clears_execution_positi
         assert manager.wait_for_idle(3)
         cancelled = {data['step_id'] for kind, data in events if kind == 'run.step.cancelled'}
         assert cancelled == {'a_wait001', 'a_outer01'}
-        assert '_graph_execution' not in context
-        assert context.get('_group_path') == []
+        assert graph_state_of(context) is None or graph_state_of(context).execution is None
+        assert graph_state_of(context) is None or graph_state_of(context).group_path == []
         assert observer.next_deadline() is None
     finally:
         manager.shutdown()
@@ -1051,7 +1059,7 @@ def test_group_export_checks_every_terminal_branch_and_handles_missing_policy(te
     if policy == 'skip':
         assert result['status'] == 'skipped' and result['result'] is None
         assert any(kind == 'run.step.skipped' and data['step_id'] == 'a_outer01' for kind, data in events)
-        assert not context['_open_groups']
+        assert not (graph_state_of(context) and graph_state_of(context).open_groups)
     else:
         assert result['status'] == 'ok' and result['result']['latency'] == 123
 
@@ -1189,7 +1197,7 @@ def test_reload_finishes_waiting_run_without_more_events_and_releases_old_genera
         old = engine._generations.apply([source], 'test', activate=False, validate=False)
         old.references.on_release = released.set
         engine.emit_event('start', {'value': 1})
-        eventually(lambda: contexts and contexts[0].get('_graph_execution') is not None)
+        eventually(lambda: contexts and graph_state_of(contexts[0]) is not None and graph_state_of(contexts[0]).execution is not None)
         eventually(lambda: any(run.suspension is not None for run in engine._run_manager._runs.values()))
         assert old.references.count == 2
         changed = copy.deepcopy(source)
@@ -1201,8 +1209,8 @@ def test_reload_finishes_waiting_run_without_more_events_and_releases_old_genera
         assert calls == ['before']
         terminals = [packet for packet in packets if packet['type'] in ('run.cancelled', 'run.succeeded', 'run.failed', 'run.timed_out')]
         assert len(terminals) == 1 and terminals[0]['type'] == 'run.cancelled'
-        assert not contexts[0].get('_open_groups')
-        assert '_graph_execution' not in contexts[0]
+        assert not (graph_state_of(contexts[0]) and graph_state_of(contexts[0]).open_groups)
+        assert graph_state_of(contexts[0]) is None or graph_state_of(contexts[0]).execution is None
         assert contexts[0]['_event_observation'].next_deadline() is None
     finally:
         engine.shutdown(3)
