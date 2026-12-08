@@ -1,18 +1,32 @@
 {
     "id": "session_lock",
     "name": "锁屏状态变化",
-    "semantic": "state",
-    "trigger_api": "event-v2",
     "description": "系统锁屏/解锁时触发",
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.session_lock",
-    "platforms": ["windows", "linux"],
-    "requires_capabilities": ["session.lock"],
-    "permissions": ["external_binary"],
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "state",
+    "trigger_api": "event-v2",
+    "sampling_api": "poll-v1",
+    "requires_capabilities": [
+        "session.state"
+    ],
+    "permissions": [],
     "outputs": [
-        {"name": "state", "label": "锁屏状态", "type": "string"},
-        {"name": "previous_state", "label": "上一个状态", "type": "string"}
+        {
+            "name": "state",
+            "label": "锁屏状态",
+            "type": "string"
+        },
+        {
+            "name": "previous_state",
+            "label": "上一个状态",
+            "type": "string"
+        }
     ],
     "params": [
         {
@@ -21,13 +35,23 @@
             "type": "select",
             "default": "locked",
             "options": [
-                {"value": "locked", "label": "已锁屏"},
-                {"value": "unlocked", "label": "已解锁"},
-                {"value": "any", "label": "任意变化"}
+                {
+                    "value": "locked",
+                    "label": "已锁屏"
+                },
+                {
+                    "value": "unlocked",
+                    "label": "已解锁"
+                },
+                {
+                    "value": "any",
+                    "label": "任意变化"
+                }
             ]
         }
     ],
     "state_key": "state",
+    "previous_state_output": "previous_state",
     "state_filter": {
         "default": {
             "state": {
@@ -40,6 +64,5 @@
             "any": {}
         }
     },
-    "debounce_seconds": 5,
-    "previous_state_output": "previous_state"
+    "debounce_seconds": 5
 }

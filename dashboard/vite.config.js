@@ -25,7 +25,7 @@ function readApiToken() {
   } catch { return '' }
 }
 
-// 开发服务器使用 5173 端口并代理 /api，构建结果输出到 dist 供 dashboard.pyw 托管。
+// 开发服务器使用 5173 端口并代理 /api，构建结果输出到 dist 供 dashboard.py 托管。
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
   base: './',

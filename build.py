@@ -85,49 +85,62 @@ def cmd_init_keys(args):
     from cryptography.hazmat.primitives.asymmetric import ed25519
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     
-    if PRIVATE_KEY_FILE.exists() and not args.get("force"):
-        print("! 私钥已存在，跳过。使用 --force 覆盖")
+    from notmyfault.application_paths import ApplicationPaths, is_deb_installation
+
+    packaged = is_deb_installation(ROOT)
+    if packaged and (not args.get("encrypt") or any(args.get(flag) for flag in ("builtin", "pin", "force"))):
+        print("! Linux 安装包只支持 init-keys --encrypt，且不会覆盖已有密钥。")
+        raise SystemExit(1)
+    key_file = ApplicationPaths.default().plugin_private_key_file if packaged else PRIVATE_KEY_FILE
+    if key_file.exists() and not args.get("force"):
+        print("! 私钥已存在，跳过。" if packaged else "! 私钥已存在，跳过。使用 --force 覆盖")
         return
-    
+
     private_key = ed25519.Ed25519PrivateKey.generate()
-    _save_private_key(private_key, PRIVATE_KEY_FILE, encrypt=args.get("encrypt"))
+    _save_private_key(private_key, key_file, encrypt=args.get("encrypt"))
     
     public_key = private_key.public_key()
     pub_bytes = public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
     
     # 公钥写入 .private 目录供当前开发者使用，该目录不纳入 git
-    pub_file = PRIVATE_DIR / "signing_public.pem"
+    pub_file = key_file.with_name("signing_public.pem")
     with open(pub_file, "wb") as f:
         f.write(pub_bytes)
-    print(f"+ 用户公钥: {pub_file}（不检入 git）")
+    if packaged:
+        print(f"+ 本地授权公钥: {pub_file}")
+    else:
+        print(f"+ 用户公钥: {pub_file}（不检入 git）")
     print(f"+ 公钥指纹: {hashlib.sha256(pub_bytes).hexdigest()[:16]}...")
     
-    # 指定 --builtin 或缺少 signing_keys.py 时写入内置公钥
-    if args.get("builtin") or not SIGNING_MODULE.exists() or SIGNING_MODULE.stat().st_size < 50:
-        code = '"""保存内置公钥和从 .private/signing_public.pem 读取的用户公钥。"""\n'
-        code += '\nimport os\nfrom typing import Optional\n\n'
-        code += 'from notmyfault.security.signing import load_public_key_bytes\n\n'
-        code += 'CURDIR = os.path.dirname(os.path.abspath(__file__))\n'
-        code += '_PRIVATE_DIR = os.path.normpath(os.path.join(CURDIR, "..", "..", ".private"))\n\n'
-        code += f'BUILTIN_PUBLIC_KEY: bytes = {pub_bytes!r}\n\n'
-        code += '_USER_PUBLIC_KEY_PATH = os.path.join(_PRIVATE_DIR, "signing_public.pem")\n\n\n'
-        code += 'def _load_user_public_key() -> Optional[bytes]:\n'
-        code += '    try:\n'
-        code += '        with open(_USER_PUBLIC_KEY_PATH, "rb") as f:\n'
-        code += '            return load_public_key_bytes(f.read())\n'
-        code += '    except (OSError, ValueError, TypeError):\n'
-        code += '        return None\n\n\n'
-        code += 'USER_PUBLIC_KEY: Optional[bytes] = _load_user_public_key()\n\n\n'
-        code += 'def get_public_keys() -> list[bytes]:\n'
-        code += '    keys: list[bytes] = []\n'
-        code += '    if BUILTIN_PUBLIC_KEY:\n'
-        code += '        keys.append(BUILTIN_PUBLIC_KEY)\n'
-        code += '    if USER_PUBLIC_KEY:\n'
-        code += '        keys.append(USER_PUBLIC_KEY)\n'
-        code += '    return keys\n'
-        with open(SIGNING_MODULE, "w", encoding="utf-8") as f:
-            f.write(code)
+    if args.get("pin"):
+        pin_user_public_key(pub_bytes)
+        print(f"+ 固定用户公钥: {SIGNING_MODULE}")
+    elif not args.get("builtin") and not packaged:
+        print(f"~ 未改写 {SIGNING_MODULE}；需固定用户公钥时追加 --pin")
+    if args.get("builtin"):
+        _write_public_key("BUILTIN_PUBLIC_KEY", "bytes", pub_bytes)
         print(f"+ 内置公钥: {SIGNING_MODULE}（检入 git）")
+
+
+def _write_public_key(name: str, annotation: str, public_key: bytes) -> None:
+    import re
+
+    source = SIGNING_MODULE.read_text(encoding="utf-8")
+    pattern = rf"(?m)^{name}: [^\n]+$"
+    source, count = re.subn(pattern, lambda _match: f"{name}: {annotation} = {public_key!r}", source)
+    if count != 1:
+        raise ValueError("签名公钥常量缺失或重复")
+    SIGNING_MODULE.write_text(source, encoding="utf-8")
+
+
+def pin_user_public_key(public_key: bytes) -> None:
+    from notmyfault.security.signing import load_public_key_bytes
+
+    public_key = load_public_key_bytes(public_key)
+    _write_public_key("USER_PUBLIC_KEY", "Optional[bytes]", public_key)
+    from notmyfault.security import signing_keys
+    signing_keys.USER_PUBLIC_KEY = public_key
+
 
 def cmd_sign(args):
     """签名所有插件并返回供构建签名复用的私钥"""
@@ -135,7 +148,10 @@ def cmd_sign(args):
         print("! 私钥不存在，请先运行 build.py init-keys")
         raise SystemExit(1)
 
-    private_key = load_private_key(PRIVATE_KEY_FILE)
+    try:
+        private_key = load_private_key(PRIVATE_KEY_FILE)
+    finally:
+        os.environ.pop("NOTMYFAULT_SIGNING_PASSPHRASE", None)
     plugins = _collect_plugins()
     signed = 0
     for plugin_dir, json_name in plugins:
@@ -196,6 +212,18 @@ def cmd_verify(args):
     # 非零退出码由 CI 和发布脚本识别无效或缺失签名
     if failed > 0 or unsigned > 0:
         raise SystemExit(1)
+    if args.get("core"):
+        from notmyfault.security.security import verify_core_integrity
+        from notmyfault.security.signing import verify_file
+
+        if not verify_file(ROOT / "build.json"):
+            print("! build.json 验签失败")
+            raise SystemExit(1)
+        valid, issues = verify_core_integrity()
+        if not valid:
+            print("! 核心文件验签失败：" + "、".join(issues))
+            raise SystemExit(1)
+        print("+ 核心文件验签通过")
 
 def _key_is_encrypted() -> bool:
     if not PRIVATE_KEY_FILE.exists():
@@ -254,17 +282,11 @@ def cmd_build(args):
 
 def _build_integrity_manifest(private_key) -> None:
     """生成核心 Python 文件的哈希清单并用 Ed25519 签名"""
+    from notmyfault.security.security import core_source_files
+
     pkg_dir = ROOT / "notmyfault"
-    files = {}
-    # 清单覆盖根包和核心子包，跳过测试、模拟器、动作插件、触发器插件及缓存目录
-    for p in sorted(pkg_dir.rglob("*.py")):
-        rel = p.relative_to(pkg_dir).as_posix()
-        parts = rel.split("/")
-        if parts[0] in ("tests", "simulator", "actions", "__pycache__") or "__pycache__" in parts:
-            continue
-        if parts[0] == "triggers" and rel not in ("triggers/__init__.py", "triggers/base.py"):
-            continue
-        files[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    files = {name: hashlib.sha256(path.read_bytes()).hexdigest()
+             for name, path in core_source_files(pkg_dir).items()}
     manifest_path = pkg_dir / "integrity.json"
     manifest_path.write_text(
         json.dumps({"files": files}, indent=2, sort_keys=True), encoding="utf-8"
@@ -273,14 +295,21 @@ def _build_integrity_manifest(private_key) -> None:
     print(f"+ 完整性清单: {manifest_path} + .sig ({len(files)} 个核心文件)")
 
 def cmd_version(args):
-    priv_ok = PRIVATE_KEY_FILE.exists()
+    from notmyfault.application_paths import ApplicationPaths, is_deb_installation
+
+    key_file = (
+        ApplicationPaths.default().plugin_private_key_file
+        if is_deb_installation(ROOT)
+        else PRIVATE_KEY_FILE
+    )
+    priv_ok = key_file.exists()
     try:
         from notmyfault.security.signing_keys import BUILTIN_PUBLIC_KEY
         pub_ok = bool(BUILTIN_PUBLIC_KEY)
     except ImportError:
         pub_ok = False
     # Windows 控制台可能使用 GBK，状态输出使用 ASCII 符号
-    print(f"私钥: {'OK' if priv_ok else 'MISSING'} {PRIVATE_KEY_FILE}")
+    print(f"私钥: {'OK' if priv_ok else 'MISSING'} {key_file}")
     print(f"公钥: {'OK' if pub_ok else 'MISSING'} {SIGNING_MODULE}")
     if pub_ok:
         fp = hashlib.sha256(BUILTIN_PUBLIC_KEY).hexdigest()[:16]
@@ -293,8 +322,10 @@ def _print_usage(cmds):
     print("用法: python build.py <command> [options]")
     print(f"命令: {', '.join(sorted(cmds))}")
     print("选项: --force                  强制覆盖已有密钥（仅 init-keys）")
+    print("      --pin                    将新用户公钥写入 signing_keys.py（仅 init-keys）")
     print("      --builtin                同时写入内置公钥到 signing_keys.py")
     print("      --encrypt                用密码加密私钥（init-keys 用）")
+    print("      --core                   同时验证 build.json 和核心文件（verify 用）")
     print("      --security-mode=MODE     指定安全模式: strict / permissive")
     print("                               （仅 build 命令；默认 strict）")
     print("说明: 直接 `python build.py`（不带子命令）= build。")
@@ -318,8 +349,10 @@ def main():
             security_mode = a.split("=", 1)[1].strip().lower()
     args = {
         "force": "--force" in sys.argv,
+        "pin": "--pin" in sys.argv,
         "builtin": "--builtin" in sys.argv,
         "encrypt": "--encrypt" in sys.argv,
+        "core": "--core" in sys.argv,
         "security_mode": security_mode,
     }
     cmds_list = [a for a in sys.argv[1:] if not a.startswith("--")]

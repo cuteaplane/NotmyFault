@@ -5,19 +5,16 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.window_pin",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": false,
     "requires_capabilities": [
         "window.pin"
     ],
-    "platforms": [
-        "windows",
-        "linux"
-    ],
-    "permissions": [
-        "native_api",
-        "external_binary"
-    ],
+    "permissions": [],
     "outputs": [
         {
             "name": "state",
@@ -25,17 +22,9 @@
             "type": "string"
         },
         {
-            "name": "hwnd",
-            "label": "窗口句柄",
-            "type": "number",
-            "value_type": "int",
-            "required": false
-        },
-        {
             "name": "window_id",
-            "label": "Linux 窗口 ID",
-            "type": "string",
-            "required": false
+            "label": "窗口 ID",
+            "type": "string"
         }
     ],
     "params": [

@@ -55,5 +55,8 @@ class UsbInsertTrigger(PollingTrigger):
         self._last_drives = current_drives
 
 
+create_sampler = UsbInsertTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     UsbInsertTrigger(meta, config, emit_event, shutdown_event).run()

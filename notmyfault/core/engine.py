@@ -1,10 +1,10 @@
-import copy
 import os
 import sys
 import threading
 import time
 import traceback
 import uuid
+from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from notmyfault.core.diagnostics import Diagnostics
@@ -22,11 +22,10 @@ from notmyfault.core.plugin_runtime import PluginRuntime
 from notmyfault.core.generation_manager import GenerationManager
 from notmyfault.core.run_manager import RunManager
 from notmyfault.core.event_stream import Event, EventStream
-from notmyfault.core.engine_events import use_stream
 from notmyfault.core.rule_model import normalize_rules
 from notmyfault.core.runtime_rules import PreparedRules
 from notmyfault.core.compiled_rules import thaw
-from notmyfault.core.workflow_graph import get_all_rule_events, iter_rule_actions, find_graph_node, find_graph_scope, execution_nodes, NATIVE_NODES, NON_ACTION_NODES
+from notmyfault.core.manual_run import PreparedManualRun, build_manual_run
 from notmyfault.security.security import (
     SecurityMode,
     detect_security_mode as _detect_security_mode,
@@ -35,14 +34,10 @@ from notmyfault.security.security import (
 from notmyfault.core.trigger_host import TriggerHost
 from notmyfault.core.state_store import StateStore
 from pathlib import Path
-from notmyfault.platform.boot_identity import boot_id
-from notmyfault.core.workflow import build_context
-from notmyfault.core.binding_schema import prepare_binding_context, rule_step_output_fields
+from notmyfault.platform.platform_support import boot_id
 from notmyfault.core.bindings import BindingResolutionError
-from notmyfault.core.data_types import DataTypeError, normalize_fields
-from notmyfault.core.type_registry import TypeRegistry
+from notmyfault.core.data_types import DataTypeError
 from notmyfault.core.workflow_executor import WorkflowExecutor
-from notmyfault.values import hold_value
 
 
 class RulesStorePort(Protocol):
@@ -58,7 +53,7 @@ class RulesStorePort(Protocol):
 class _PluginErrorReporter:
     """插件错误记进诊断的同时发给 Dashboard，页面不用等下次轮询"""
 
-    def __init__(self, diagnostics: Any, emit: Callable[..., None]) -> None:
+    def __init__(self, diagnostics: Diagnostics, emit: Callable[..., None]) -> None:
         self._diagnostics = diagnostics
         self._emit = emit
 
@@ -68,9 +63,6 @@ class _PluginErrorReporter:
             "plugin.load_failed",
             {"store": store, "plugin_id": plugin_id, "reason": reason, "error": {"code": "plugin_load_failed", "message": reason, "location": plugin_id}},
         )
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._diagnostics, name)
 
 
 class AutomationEngine:
@@ -83,10 +75,13 @@ class AutomationEngine:
         *,
         rules_store: RulesStorePort,
         clock: Clock | None = None,
+        alert_user: Optional[Callable[..., None]] = None,
     ) -> None:
         # 热重载只替换 rules，构造函数传入的 config 保持原对象
         self.config = config
         self.clock = clock or SystemClock()
+        if alert_user is not None:
+            self._alert_user = alert_user
         self._rules_store = rules_store
         self._rules_lock = threading.RLock()
         self.rules: List[Dict[str, Any]] = config.get("rules", [])
@@ -151,7 +146,6 @@ class AutomationEngine:
             snapshot_fn=self._get_runtime_snapshot,
             rules_lock=self._rules_lock,
             triggers_meta_fn=lambda: self.triggers_meta,
-            actions_meta_fn=lambda: self.actions_meta,
             is_shutdown_fn=lambda: bool(
                 self._shutdown_flag and self._shutdown_flag.is_set()
             ),
@@ -159,6 +153,7 @@ class AutomationEngine:
             status_lookup=lambda rule_id: self._run_manager.rule_status(rule_id),
             scheduler_submit_fn=lambda *args: self._run_manager.submit(*args),
             alert_fn=lambda title, message: self._alert_user(title, message),
+            wake_timers=self._trigger_host.wake_timers,
         )
         self._workflow_executor = WorkflowExecutor(
             actions_meta=lambda: self.actions_meta,
@@ -178,7 +173,7 @@ class AutomationEngine:
             on_event=self._safe_on_event,
         )
         self._generations = GenerationManager(self._plugins, self._run_manager, self.events, lock=self._rules_lock,
-                                              reconcile=self._trigger_host.reconcile, on_change=self._trigger_host._wake.set,
+                                              reconcile=self._trigger_host.reconcile, on_change=self._trigger_host.wake_timers,
                                               clock=self.clock)
         self._trigger_host.timer_callback = self._event_bus.process_timers
         self._trigger_host.deadline_callback = self._condition_deadline
@@ -264,13 +259,24 @@ class AutomationEngine:
         except Exception as e:
             engine_warn(f"alert_user 调用失败 ({title}): {e}")
 
-    def _safe_on_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+    def _safe_on_event(self, event_type: str, payload: Mapping[str, Any]) -> None:
         self.events.publish(event_type, payload)
 
     def _report_event_overflow(self, count: int) -> None:
         message = f"宿主事件队列已满，丢弃 {count} 个旧事件，订阅继续接收后续事件"
         self._diag_obj.record_error("event_queue_full", message)
         engine_warn(message)
+
+    @property
+    def security_mode(self) -> SecurityMode:
+        return self._security_mode
+
+    @property
+    def shutdown_clean(self) -> bool:
+        return self._shutdown_clean
+
+    def wait_for_idle(self, timeout: float = 60.0) -> bool:
+        return self._run_manager.wait_for_idle(timeout)
 
     def scheduler_stats(self) -> Dict[str, Dict[str, int]]:
         """每个规则当前的运行数和排队数，状态接口展示用"""
@@ -422,16 +428,30 @@ class AutomationEngine:
         self._event_bus.emit_event(event_type, event_payload, instance=instance)
 
 
-    def run_manual_rule(self, rule_index: int, *, trigger_payloads=None, event_payload=None) -> tuple[bool, str] | tuple[bool, str, str]:
+    def run_manual_rule(
+        self, rule_index: int, *, trigger_payloads: Optional[Dict[str, Dict[str, Any]]] = None,
+        event_payload: Optional[Dict[str, Any]] = None,
+    ) -> tuple[bool, str] | tuple[bool, str, str]:
         """从 Dashboard 立即执行指定规则"""
+        # 在 _rules_lock 外完成惰性初始化，避免和 GenerationManager.apply 的加锁顺序相反
+        self._get_runtime_snapshot()
         with self._rules_lock:
-            generation = self._get_runtime_snapshot().generation
-            if rule_index < 0 or rule_index >= len(generation.snapshot.input_rules):
+            generation = self._generations.current
+            snapshot = generation.snapshot
+            if rule_index < 0 or rule_index >= len(snapshot.input_rules):
                 return False, "规则不存在或已被重新加载"
-            rule = thaw(generation.snapshot.input_rules[rule_index])
+            saved_rule = snapshot.input_rules[rule_index]
+            run_id = f"run_{uuid.uuid4().hex}"
+            if saved_rule["rule_id"] not in snapshot.compiled:
+                return False, "规则不存在或已被重新加载", run_id
             generation.retain()
         try:
-            return self.run_manual_rule_snapshot(rule, rule_index, trigger_payloads=trigger_payloads, event_payload=event_payload, _generation=generation)
+            prepared = build_manual_run(
+                thaw(saved_rule), rule_index, run_id=run_id, generation=generation,
+                generations=self._generations, event_bus=self._event_bus,
+                trigger_payloads=trigger_payloads, event_payload=event_payload,
+            )
+            return self._submit_manual_run(prepared, run_id)
         finally:
             generation.release()
 
@@ -450,133 +470,48 @@ class AutomationEngine:
     ) -> tuple[bool, str, str]:
         """执行调用方传入的规则快照"""
         rule = normalize_rules([rule])[0]
-
-        rule_name = rule.get("name", f"规则 #{rule_index + 1}")
         rule_id = rule.get("rule_id", "")
+        run_id = f"run_{uuid.uuid4().hex}"
         with self._rules_lock:
             generation = _generation or self._generations.current
             if generation is not None and rule_id in generation.snapshot.compiled:
                 generation.retain()
             else:
                 if generation is not None and rule_index >= 0:
-                    return False, "规则不存在或已被重新加载", f"run_{uuid.uuid4().hex}"
+                    return False, "规则不存在或已被重新加载", run_id
                 generation = None
         try:
-            run_id = f"run_{uuid.uuid4().hex}"
-            manual_payload = (
-                dict(event_payload)
-                if isinstance(event_payload, dict)
-                else {"source": "dashboard", "rule_index": rule_index}
+            prepared = build_manual_run(
+                rule,
+                rule_index,
+                run_id=run_id,
+                generations=self._generations,
+                event_bus=self._event_bus,
+                generation=generation,
+                trigger_payloads=trigger_payloads,
+                event_payload=event_payload,
+                step_outputs=step_outputs,
+                start_step_id=start_step_id,
+                end_step_id=end_step_id,
+                test_assertions=test_assertions,
+                variable_values=variable_values,
             )
-            context = build_context(
-                rule_name,
-                "manual",
-                manual_payload,
-                [],
-                rule_id,
-                run_id,
-            )
-            try:
-                prepared = self._generations.prepare([rule], validate=False)
-            except (DataTypeError, BindingResolutionError, ValueError) as error:
-                return False, str(error), run_id
-            plugins = prepared.plugins
-            compiled = prepared.compiled[rule_id]
-            rule = compiled.source
-            actions = [node for node, _path in iter_rule_actions(rule)]
-            context["_plugins"] = plugins
-            context["_compiled_rule"] = compiled
-            context["_compiled_refs"] = compiled.references
-            context["_trigger_configs"] = prepared.contexts[rule_id]["_trigger_configs"]
-            selected_count = sum(node["type"] not in NON_ACTION_NODES for node, _path in execution_nodes(rule['workflow'], start_step_id, end_step_id))
-            if start_step_id and find_graph_node(rule["workflow"], start_step_id) is None:
-                return False, "测试入口节点不存在", run_id
-            if end_step_id and find_graph_node(rule["workflow"], end_step_id) is None:
-                return False, "测试结束节点不存在", run_id
-            context["manual_test"] = {
-                "start_step_id": start_step_id,
-                "end_step_id": end_step_id,
-                "assertions": copy.deepcopy(test_assertions or []),
-                "provided_trigger_ids": tuple(trigger_payloads or {}),
-            }
-            if isinstance(step_outputs, dict):
-                provided_actions = []
-                native_fields = rule_step_output_fields(rule, plugins.triggers_meta, plugins.actions_meta)
-                if start_step_id:
-                    found = find_graph_scope(rule["workflow"], start_step_id)
-                    available = found["possible"]
-                    provided_actions = [action for action in actions if action["binding_id"] in available]
-                for action_index, action in enumerate(provided_actions):
-                    if not isinstance(action, dict):
-                        continue
-                    step_id = action.get("binding_id")
-                    if not isinstance(step_id, str) or step_id not in step_outputs:
-                        continue
-                    try:
-                        provided = normalize_fields(
-                            step_outputs[step_id], native_fields.get(step_id) if action.get('type') in NATIVE_NODES else plugins.actions_meta.get(action.get("type"), {}).get("outputs"),
-                            prepared.registry, wrap_sensitive=True, partial=True,
-                        )
-                    except DataTypeError as error:
-                        return False, str(error), run_id
-                    record = {
-                        "type": action.get("type", "action"),
-                        "status": "ok",
-                        "result": provided,
-                        "error": None,
-                        "provided": True,
-                    }
-                    context["steps"][step_id] = hold_value(record)
-            supplied_trigger_payloads = trigger_payloads if isinstance(trigger_payloads, dict) else {}
-            context["triggers"] = {
-                event.get("binding_id"): {
-                    "type": event.get("type", ""),
-                    "payload": copy.deepcopy(
-                        supplied_trigger_payloads.get(event.get("binding_id"), {})
-                    ),
-                    "config": copy.deepcopy(event.get("params", {})),
-                }
-                for event in get_all_rule_events(rule)
-                if isinstance(event.get("binding_id"), str)
-            }
-            context["manual_test"]["variable_values"] = variable_values
-            try:
-                prepare_binding_context(rule, context, plugins.triggers_meta, plugins.actions_meta)
-            except (DataTypeError, BindingResolutionError) as error:
-                return False, str(error), run_id
-            if generation is not None:
-                if generation.snapshot.compiled[rule_id].digest != compiled.digest:
-                    return False, "规则运行版本已变化，请刷新后重试", run_id
-                context["_generation"] = generation
-            else:
-                context["_standalone_snapshot"] = True
-            context["_event_observation"] = self._event_bus.observe_events(compiled, trigger_payloads or {})
-            if context["_event_observation"] is not None:
-                timestamp = context["_event_observation"].clock.monotonic()
-                context["_event_observation"].seed([
-                    {"binding_id": identity, "event": {"type": trigger["type"], "params": trigger.get("config", {})}, "payload": trigger["payload"], "timestamp": timestamp}
-                    for identity, trigger in context["triggers"].items() if identity in supplied_trigger_payloads
-                ])
-            self._safe_on_event("run.triggered", {
-                "rule_id": rule_id,
-                "run_id": run_id,
-                "rule_name": rule_name,
-                "event_type": "manual",
-                "action_count": selected_count,
-                "start_step_id": start_step_id,
-                "end_step_id": end_step_id,
-                "assertion_count": len(test_assertions or []),
-                "event_payload": context["event"]["payload"],
-            })
-            decision = self._run_manager.submit(rule_id, rule, rule_name, context)
-            if decision == "queued":
-                return True, "已加入队列", run_id
-            if decision == "dropped":
-                return False, "当前规则不允许新的运行", run_id
-            return True, "已开始执行", run_id
+            return self._submit_manual_run(prepared, run_id)
         finally:
             if generation is not None:
                 generation.release()
+
+    def _submit_manual_run(self, prepared: PreparedManualRun | str, run_id: str) -> tuple[bool, str, str]:
+        if isinstance(prepared, str):
+            return False, prepared, run_id
+        event = prepared.event
+        self._safe_on_event("run.triggered", event)
+        decision = self._run_manager.submit(event["rule_id"], prepared.rule, event["rule_name"], prepared.context)
+        if decision == "queued":
+            return True, "已加入队列", run_id
+        if decision == "dropped":
+            return False, "当前规则不允许新的运行", run_id
+        return True, "已开始执行", run_id
 
 
     def cancel_run(self, run_id: str) -> bool:
@@ -673,9 +608,8 @@ class AutomationEngine:
             self._cleanup_runtime()
 
     def _condition_deadline(self):
-        with self._rules_lock:
-            values = [value for value in (self._get_runtime_snapshot().runtime.next_deadline(), self._event_bus.next_observation_deadline()) if value is not None]
-            return min(values) if values else None
+        deadlines = (self._get_runtime_snapshot().runtime.next_deadline(), self._event_bus.next_observation_deadline())
+        return min((d for d in deadlines if d is not None), default=None)
 
     def _cleanup_runtime(self, timeout: float = 90.0) -> None:
         with self._runtime_cleanup_lock:
@@ -686,6 +620,7 @@ class AutomationEngine:
             cancel_pending_admin_requests()
             self._rule_watcher.stop()
             self._run_manager.shutdown()
+            plugin_worker.shutdown_all()
             self._trigger_host.request_stop_all()
             deadline = time.monotonic() + max(0.0, timeout)
             stopped = self._stop_trigger_threads(timeout=min(30.0, max(0.0, timeout)))
@@ -693,7 +628,6 @@ class AutomationEngine:
                 timeout=max(0.0, deadline - time.monotonic())
             )
             self._shutdown_clean = bool(stopped and scheduled_stopped and drained)
-            plugin_worker.shutdown_all()
             self.close()
             if not self._shutdown_clean:
                 return

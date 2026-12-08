@@ -1,22 +1,21 @@
 {
     "id": "window_title",
     "name": "窗口标题检测",
-    "semantic": "state",
-    "trigger_api": "event-v2",
     "description": "检测包含特定关键词的窗口出现或关闭",
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.window_title",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "state",
+    "trigger_api": "event-v2",
+    "sampling_api": "poll-v1",
     "requires_capabilities": [
         "window.enumerate"
     ],
-    "platforms": [
-        "windows",
-        "linux"
-    ],
     "permissions": [
-        "native_api",
-        "external_binary",
         "screen_reader"
     ],
     "outputs": [

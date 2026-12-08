@@ -129,6 +129,9 @@ class TriggerHost:
         self.timer_callback = lambda: None
         self.deadline_callback = lambda: None
 
+    def wake_timers(self) -> None:
+        self._wake.set()
+
     @staticmethod
     def _busy(instance):
         if instance.sampler_factory is not None:
@@ -178,17 +181,11 @@ class TriggerHost:
         created, desired = [], {}
         try:
             snapshot = generation.snapshot
-            counts = {}
             configs = {}
-            for rule in snapshot.compiled.values():
-                for subscription in rule.subscriptions:
-                    key = (subscription.trigger_id, subscription.fingerprint)
-                    counts[key] = counts.get(key, 0) + 1
             for trigger_id, items in snapshot.trigger_params.items():
                 for config in items:
                     configs[(trigger_id, config_fingerprint(config))] = config
-            snapshot.subscription_counts = counts
-            for key in counts:
+            for key in snapshot.subscription_counts:
                 trigger_id = key[0]
                 meta = generation.plugins.triggers_meta[trigger_id]
                 function = generation.plugins.triggers_funcs[trigger_id]
@@ -198,7 +195,7 @@ class TriggerHost:
                 if existing is not None and existing.version == version:
                     if existing.status == "zombie" and self._busy(existing):
                         raise RuntimeError(f"触发器 {existing.id} 尚未退出")
-                    if existing.status != "zombie" and (existing.status != "stopped" or existing.meta.get("lifecycle") == "one_shot"):
+                    if not existing.stop.is_set() and existing.status != "zombie" and (existing.status != "stopped" or existing.meta.get("lifecycle") == "one_shot"):
                         desired[key] = existing
                         continue
                 if existing is not None and (self._busy(existing) or existing.sampler_open):

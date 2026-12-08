@@ -10,6 +10,7 @@ from notmyfault.core.logging import engine_error
 from notmyfault.core.bindings import BindingResolutionError
 from notmyfault.values import hold_value
 from notmyfault.core.data_types import DataTypeError, normalize_fields
+from notmyfault.core.graph_runtime import graph_state
 from notmyfault.core.workflow import build_context
 from notmyfault.core.run_context import RunState
 from notmyfault.core.runtime_rules import PreparedRules, rule_key
@@ -32,18 +33,18 @@ class EventBus:
         snapshot_fn: Callable[[], PreparedRules],
         rules_lock: Any,
         triggers_meta_fn: Callable[[], Dict[str, Dict[str, Any]]],
-        actions_meta_fn: Callable[[], Dict[str, Dict[str, Any]]],
         is_shutdown_fn: Callable[[], bool],
         safe_on_event: Callable[[str, Dict[str, Any]], None],
         *,
         scheduler_submit_fn: Callable[..., str],
         status_lookup: Callable[[str], dict] | None = None,
         alert_fn: Callable[[str, str], None] | None = None,
+        wake_timers: Callable[[], None] | None = None,
     ) -> None:
         self._snapshot_fn = snapshot_fn
         self._rules_lock = rules_lock
         self._triggers_meta_fn = triggers_meta_fn
-        self._actions_meta_fn = actions_meta_fn
+        self._wake_timers = wake_timers
         self._is_shutdown_fn = is_shutdown_fn
         self._safe_on_event = safe_on_event
         self._scheduler_submit_fn = scheduler_submit_fn
@@ -56,8 +57,8 @@ class EventBus:
         self._observations = weakref.WeakSet()
 
     def observe_events(self, compiled, occurred=()):
-        snapshot = self._snapshot_fn()
-        observation = RunEventObservation(compiled, occurred, clock=snapshot.runtime.clock, wake=snapshot.runtime._wake)
+        clock = self._snapshot_fn().runtime.clock
+        observation = RunEventObservation(compiled, occurred, clock=clock, wake=self._wake_timers)
         with self._rules_lock:
             self._observations.add(observation)
         return observation
@@ -227,8 +228,9 @@ class EventBus:
         if root is None:
             roots = program.roots()
             root = roots[0] if roots else None
-        context['_entry_root'] = root
         if root is not None:
+            entry = graph_state(context)
+            entry.entry_root = root
             prepare(context)
             if not context.get('_preparation_error'):
                 occurred = observation.apply_snapshot(context) if observation is not None else frozenset(
@@ -259,8 +261,8 @@ class EventBus:
                             choices[current] = evaluate_group_branches(node, context, records, program=program,
                                 status_lookup=lookup, occurred=occurred)
                         break
-                    context['_entry_choices'] = choices
-                    context['_entry_evaluated_nodes'] = evaluated
+                    entry.entry_choices = choices
+                    entry.entry_evaluated = evaluated
                 except (ValueError, TypeError) as error:
                     if missing_status_lookup:
                         raise

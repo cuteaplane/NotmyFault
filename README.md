@@ -1,5 +1,14 @@
 # NotmyFault
 
+> [!WARNING]
+> ## alpha-0.16.0 包含破坏性更改
+>
+> 本版本重构了规则执行、触发器生命周期、插件接口和事件系统，与旧版本不兼容。
+>
+> 规则改为 v2.1 平面图，插件清单改为现行协议；启动入口由 `NOTMYFAULT.pyw`、`dashboard.pyw` 改为 `engine.py`、`dashboard.py`。
+>
+> 升级前请备份配置和规则。旧结构、旧协议和部分旧权限不再读取，具体变化见 [变更记录](docs/CHANGELOG-master.md)。
+
 闲着没事儿写的自动化工具......
 
 NotmyFault 顾名思义是一个自动化（废话），由各种条件出发，以各种方式执行。
@@ -15,17 +24,17 @@ NotmyFault 顾名思义是一个自动化（废话），由各种条件出发，
 
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows | 主要开发平台 | 引擎、Dashboard 和大多数内置插件可用 |
-| Linux | 实验性（糟糕）支持 | 桌面环境差异较大；Wayland 下全局热键和窗口标题检测不可用 |
+| Windows | 主要开发平台 | 引擎、Dashboard 和大多数内置插件可用，提供 x64 安装包 |
+| Linux | 试验性支持 | 提供 Ubuntu 26.04 amd64 `.deb` 包与可选系统服务。Wayland 热键依赖桌面门户，Hyprland 可通过 `hyprctl` 操作窗口 |
 | macOS | 暂不，也可能是永不支持 | 插件协议预留了平台字段，尚未适配 |
 
 ## 快速开始
 
-Windows x64 预览安装包不需要本机 Python 或 Node.js。从源码运行需要：
+Windows x64 预览安装包和 Ubuntu 26.04 amd64 `.deb` 包不需要本机单独配置源码环境。从源码运行需要：
 
-- Python 3.11+
+- Python 3.11+（Linux 打包构建使用 Python 3.14）
 - Node.js 18+
-- Windows 10/11，或较新的 Linux 桌面环境（实验性）
+- Windows 10/11，或较新的 Linux 桌面环境
 
 ### Windows
 
@@ -48,15 +57,24 @@ cd ..
 
 ```powershell
 python build.py
-.\.venv\Scripts\python dashboard.pyw
+.\.venv\Scripts\python dashboard.py
 ```
 
-`dashboard.pyw` 会拉起引擎进程 `NOTMYFAULT.pyw`，用来日常管理规则和安装插件。
+`dashboard.py` 会拉起引擎进程 `engine.py`，用来日常管理规则和安装插件。
 首次运行源码前需要执行构建。缺少有效 build.json 时安全模式为 strict；启动还会检查程序完整性及内置插件签名。安装文件异常时，设置里的安全页会引导重新安装 NotmyFault。
 
 ### Linux
 
-Linux 支持仍处于**极其糟糕的**实验阶段。以 Ubuntu 系桌面为例：
+Ubuntu 26.04 amd64 提供 `.deb` 安装包：
+
+```bash
+sudo apt install ./notmyfault_<版本号>_amd64.deb
+notmyfault
+```
+
+安装说明、本地密钥初始化及可选的 `NotmyFault Platform` 系统服务见 [docs/linux-installer.md](docs/linux-installer.md) 和 [docs/linux-platform-service.md](docs/linux-platform-service.md)。
+
+从源码运行（以 Ubuntu 系桌面为例）：
 
 ```bash
 git clone https://github.com/cuteaplane/notmyfault.git
@@ -73,7 +91,7 @@ cd ..
 
 ```bash
 ./.venv/bin/python build.py
-./.venv/bin/python dashboard.pyw
+./.venv/bin/python dashboard.py
 ```
 
 根据桌面环境，剪贴板、截图、图片文字识别接口、空闲检测、亮度、按键、鼠标和窗口功能还可能需要：
@@ -82,8 +100,7 @@ cd ..
 sudo apt install wl-clipboard xclip xdotool ydotool wmctrl xprop xrandr gnome-screenshot brightnessctl xprintidle tesseract-ocr tesseract-ocr-chi-sim
 ```
 
-Wayland 默认禁止普通应用监听全局按键或枚举其他应用的窗口标题。NotmyFault
-会跳过明确不兼容的平台插件，但仍然会受到环境的限制。
+Wayland 会话提供 `GlobalShortcuts` 门户时，可以手动填写并注册全局热键。Hyprland 还需绑定 `global` 调度器。Hyprland 可通过 `hyprctl` 查询、激活和移动窗口；其他 Wayland 会话的窗口枚举和控制不可用。NotmyFault 在 Wayland 下停用托盘。
 
 ## 构建
 
@@ -93,8 +110,8 @@ Wayland 默认禁止普通应用监听全局按键或枚举其他应用的窗口
 | --- | --- |
 | `python build.py build` | strict 构建：使用已加密私钥，签名全部插件和 build.json。不带子命令时默认执行它 |
 | `python build.py build --security-mode=permissive` | 本地开发构建：不要求私钥加密 |
-| `python build.py verify` | 校验所有插件签名，有缺失或无效时以非零退出码结束 |
-| `python build.py init-keys` | 生成 Ed25519 密钥对；`--encrypt` 加密私钥，`--force` 覆盖已有密钥 |
+| `python build.py verify` | 校验所有插件签名，有缺失或无效时以非零退出码结束；`--core` 同时验证 `build.json` 与核心文件清单 |
+| `python build.py init-keys` | 生成 Ed25519 密钥对；`--encrypt` 加密私钥，`--pin` 写入用户公钥，`--force` 覆盖已有密钥 |
 | `python build.py version` | 查看密钥状态、公钥指纹和插件签名数量 |
 
 - 修改内置插件或核心源码后需要重新 build，签名和完整性清单必须匹配当前文件。
@@ -102,7 +119,7 @@ Wayland 默认禁止普通应用监听全局按键或枚举其他应用的窗口
 - permissive 不要求私钥加密，适合本地开发和测试。
 - permissive 允许加载签名缺失或无效的插件；配置与规则的签名验证、插件结构检查和管理员执行确认仍然生效。
 
-Windows 安装包由 `installer/windows/build.ps1` 构建。
+Windows 安装包由 `installer/windows/build_installer.py`（或 `build.ps1`）构建，Ubuntu 26.04 `.deb` 包由 `installer/linux/build_deb.py` 构建。
 
 ## 规则模型
 
@@ -190,6 +207,8 @@ python nmf.py plugin pack path/to/plugin --output-dir dist
 
 - [文档目录](docs/index.md)
 - [Windows 安装、升级与卸载](docs/windows-installer.md)
+- [Linux 安装、升级与卸载](docs/linux-installer.md)
+- [Linux 系统服务](docs/linux-platform-service.md)
 - [Dashboard 操作与恢复](docs/dashboard-behavior.md)
 - [项目开发与验证](docs/DEVELOPMENT.md)
 - [插件 API v1](docs/plugin-api-v1.md)
@@ -209,10 +228,10 @@ python nmf.py plugin pack path/to/plugin --output-dir dist
 ## 已知限制
 
 - 这是 Alpha；我可能哪天不高兴就把配置格式改了
-- Linux 基本上就是个可用，当然可以自己写插件。
+- Linux 基本上就是个可用，部分能力依赖桌面会话和外部工具，当然可以自己写插件。
 - 部分插件名称和参数仍然偏开发，比如你看到的这一堆文档。
 - 显示器亮度、蓝牙、睡眠等系统功能会受到驱动、权限和硬件能力限制，当然你真的可以自己写插件来绕过。
-- 目前没有稳定版。Windows x64 有预览安装包；从源码运行仍需要 Python 和 Node.js
+- 目前没有稳定版。Windows x64 有预览安装包，Ubuntu 26.04 amd64 有 `.deb` 包；其他发行版从源码运行仍需要 Python 和 Node.js。
 
 遇到问题时，请附上操作系统、复现步骤以及 `logs/` 里最新的日志文件？真的会有人来提Issue吗...
 

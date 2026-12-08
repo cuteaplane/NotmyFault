@@ -5,10 +5,15 @@
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.environment_variable",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": false,
-    "platforms": ["windows", "linux"],
-    "permissions": ["native_api"],
+    "permissions": [
+        "native_api"
+    ],
     "security": {
         "rule_approval": "admin_key"
     },
@@ -42,9 +47,18 @@
             "type": "select",
             "default": "get",
             "options": [
-                {"value": "get", "label": "读取"},
-                {"value": "set", "label": "设置"},
-                {"value": "unset", "label": "删除"}
+                {
+                    "value": "get",
+                    "label": "读取"
+                },
+                {
+                    "value": "set",
+                    "label": "设置"
+                },
+                {
+                    "value": "unset",
+                    "label": "删除"
+                }
             ]
         },
         {
@@ -64,7 +78,11 @@
             "sensitive": true,
             "summary": "hidden",
             "value_type": "text",
-            "visible_when": {"mode": ["set"]}
+            "visible_when": {
+                "mode": [
+                    "set"
+                ]
+            }
         },
         {
             "name": "missing",
@@ -72,10 +90,20 @@
             "type": "select",
             "default": "empty",
             "options": [
-                {"value": "empty", "label": "当作空值"},
-                {"value": "error", "label": "报错"}
+                {
+                    "value": "empty",
+                    "label": "当作空值"
+                },
+                {
+                    "value": "error",
+                    "label": "报错"
+                }
             ],
-            "visible_when": {"mode": ["get"]}
+            "visible_when": {
+                "mode": [
+                    "get"
+                ]
+            }
         }
     ]
 }

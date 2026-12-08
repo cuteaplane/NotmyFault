@@ -5,14 +5,17 @@
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.wallpaper",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": true,
-    "platforms": ["windows", "linux"],
+    "requires_capabilities": [
+        "desktop.wallpaper"
+    ],
     "permissions": [
-        "registry",
-        "native_api",
-        "filesystem",
-        "external_binary"
+        "filesystem"
     ],
     "params": [
         {
@@ -48,6 +51,10 @@
                 {
                     "value": "center",
                     "label": "居中"
+                },
+                {
+                    "value": "span",
+                    "label": "跨屏"
                 }
             ]
         }

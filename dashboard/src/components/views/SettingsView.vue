@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useWindowListener } from '../../composables/useWindowListener'
 import { store } from '../../lib/store'
 import {
   API,
@@ -24,6 +25,9 @@ const currentPage = ref(validPages.has(store.pendingSettingsSection) ? store.pen
 store.pendingSettingsSection = ''
 const q = ref('')
 const platformReport = ref(null)
+const platformService = ref(null)
+const installingPlatformService = ref(false)
+const platformServiceMessage = ref('')
 const residentOnClose = ref(true)
 const desktopSettingsLoading = ref(false)
 const savingDesktopSettings = ref(false)
@@ -150,6 +154,30 @@ async function loadDesktopSettings() {
   }
 }
 
+async function loadPlatformService() {
+  const api = window.pywebview?.api
+  if (typeof api?.get_platform_service_status !== 'function' || installingPlatformService.value) return
+  try { platformService.value = await api.get_platform_service_status() }
+  catch (error) { platformServiceMessage.value = error.message || '无法读取系统服务状态' }
+}
+
+async function installPlatformService() {
+  if (!platformService.value?.can_install || installingPlatformService.value) return
+  installingPlatformService.value = true
+  platformServiceMessage.value = ''
+  try {
+    const result = await window.pywebview.api.install_platform_service()
+    platformServiceMessage.value = result.ok ? '系统服务已启用'
+      : result.cancelled ? '已取消安装' : result.error || '安装系统服务失败'
+    if (result.ok) platformService.value = { ...platformService.value, active: true, can_install: false, detail: '服务已启用。使用权限仍由管理员单独配置。' }
+  } catch (error) {
+    platformServiceMessage.value = error.message || '安装系统服务失败'
+  } finally {
+    installingPlatformService.value = false
+    await loadPlatformService()
+  }
+}
+
 async function toggleResidentOnClose(event) {
   if (savingDesktopSettings.value) return
   const input = event.target
@@ -213,6 +241,11 @@ function cancelAIKeyEdit() {
   aiKeyEditorOpen.value = false
 }
 
+// 页面切走后设置页会被缓存，没保存的 API 密钥不能跟着留在内存里。
+watch(currentPage, (page, previous) => { if (previous === 'ai-key') cancelAIKeyEdit() })
+watch(currentPage, page => { if (page === 'diagnostics') void loadPlatformService() }, { immediate: true })
+onDeactivated(cancelAIKeyEdit)
+
 async function saveAIKey() {
   if (savingAIKey.value || aiApiKeyPersistenceUnsupported.value || !aiApiKeyDraft.value) return
   savingAIKey.value = true
@@ -237,17 +270,38 @@ async function deleteAIKey() {
   } catch (error) { alertDialog('删除失败', error.message) } finally { savingAIKey.value = false }
 }
 
+const CATEGORY_ORDER = ['general', 'ai', 'security', 'diagnostics', 'about']
+const detailTransitionName = ref('settings-detail')
+
+function updateDetailTransition(nextPage) {
+  const prevPage = currentPage.value
+  if (nextPage.startsWith('ai-') && prevPage === 'ai') {
+    detailTransitionName.value = 'settings-forward'
+  } else if (nextPage === 'ai' && prevPage.startsWith('ai-')) {
+    detailTransitionName.value = 'settings-back'
+  } else {
+    const prevCat = prevPage.startsWith('ai-') ? 'ai' : prevPage
+    const nextCat = nextPage.startsWith('ai-') ? 'ai' : nextPage
+    const fromIdx = CATEGORY_ORDER.indexOf(prevCat)
+    const toIdx = CATEGORY_ORDER.indexOf(nextCat)
+    detailTransitionName.value = toIdx >= fromIdx ? 'settings-down' : 'settings-up'
+  }
+}
+
 function openSettingsPage(page) {
-  if (!validPages.has(page)) return
+  if (!validPages.has(page) || page === currentPage.value) return
+  updateDetailTransition(page)
   currentPage.value = page
 }
 
 function goBackFromNestedPage() {
+  updateDetailTransition('ai')
   currentPage.value = 'ai'
 }
 
 watch(() => store.pendingSettingsSection, section => {
   if (!validPages.has(section)) return
+  updateDetailTransition(section)
   currentPage.value = section
   store.pendingSettingsSection = ''
 })
@@ -276,12 +330,11 @@ onMounted(async () => {
   load()
   loadDesktopSettings()
   platformReport.value = await readPlatformCapabilities()
-  window.addEventListener('keydown', onKonamiKey)
 })
+useWindowListener('keydown', onKonamiKey)
 onUnmounted(() => {
   desktopSettingsDisposed = true
   aiApiKeyDraft.value = ''
-  window.removeEventListener('keydown', onKonamiKey)
 })
 </script>
 
@@ -306,11 +359,13 @@ onUnmounted(() => {
       </aside>
 
       <div class="settings-detail-pane">
-        <Transition name="settings-detail" mode="out-in">
+        <Transition :name="detailTransitionName" mode="out-in">
         <div :key="currentPage" class="settings-detail-stage" tabindex="0" role="region" :aria-label="pageTitles[currentPage]">
         <header class="settings-detail-head">
           <button v-if="currentPage.startsWith('ai-')" type="button" class="icon-btn settings-back" aria-label="返回 AI 功能" @click="goBackFromNestedPage"><span class="material-symbols-outlined">arrow_back</span></button>
-          <div><h3>{{ pageTitles[currentPage] }}</h3><p v-if="currentPage === 'diagnostics'">查看引擎状态、启动失败、插件崩溃和会话日志。</p></div>
+          <div>
+            <h3>{{ pageTitles[currentPage] }}</h3>
+          </div>
         </header>
 
         <section v-if="currentPage === 'general'" class="settings-subpage">
@@ -322,14 +377,14 @@ onUnmounted(() => {
               <span class="material-symbols-outlined settings-chevron">swap_horiz</span>
             </button>
             <div class="a16-row">
-              <span class="material-symbols-outlined a16-row-ico">memory</span>
+              <span class="material-symbols-outlined a16-row-ico">dock_to_bottom</span>
               <span class="a16-row-body"><span class="a16-row-title">关闭后驻留后台</span><span class="a16-row-sub">{{ hasBridge() ? '关闭窗口后保留 Dashboard，再次打开更快；退出托盘时一并关闭。' : '桌面桥接尚未就绪，暂时无法修改' }}</span></span>
               <label class="switch"><input type="checkbox" aria-label="关闭后驻留后台" :checked="residentOnClose" :disabled="desktopSettingsLoading || savingDesktopSettings || !hasBridge()" @change="toggleResidentOnClose"><span class="switch-track"><span class="switch-thumb"></span></span></label>
             </div>
             <div class="a16-row">
               <span class="material-symbols-outlined a16-row-ico">memory</span>
               <span class="a16-row-body"><span class="a16-row-title">引擎</span><span class="a16-row-sub">自动化运行状态</span></span>
-              <span class="a16-row-val">{{ store.engineStatus.engine_running ? '运行中' : store.engineStatus.api_alive ? '已暂停' : '离线' }}</span>
+              <span class="a16-row-val settings-state-pill" :class="store.engineStatus.engine_running ? 'is-running' : store.engineStatus.api_alive ? 'is-paused' : 'is-offline'">{{ store.engineStatus.engine_running ? '运行中' : store.engineStatus.api_alive ? '已暂停' : '离线' }}</span>
             </div>
           </div>
           <p v-if="desktopSettingsError" class="settings-inline-note danger-text" role="alert">{{ desktopSettingsError }}</p>
@@ -343,11 +398,11 @@ onUnmounted(() => {
               <label class="switch"><input type="checkbox" :checked="store.aiDrafting.enabled" :disabled="savingAIFeature" @change="toggleAIDrafting"><span class="switch-track"><span class="switch-thumb"></span></span></label>
             </div>
             <button type="button" class="a16-row" @click="openSettingsPage('ai-service')">
-              <span class="material-symbols-outlined a16-row-ico">dns</span><span class="a16-row-body"><span class="a16-row-title">服务配置</span></span>
+              <span class="material-symbols-outlined a16-row-ico">dns</span><span class="a16-row-body"><span class="a16-row-title">服务配置</span><span class="a16-row-sub">选择服务商预设、接口地址与模型</span></span>
               <span class="a16-row-val">{{ aiServiceDirty ? '未保存' : aiProviderLabel }}</span><span class="material-symbols-outlined settings-chevron">chevron_right</span>
             </button>
             <button type="button" class="a16-row" @click="openSettingsPage('ai-key')">
-              <span class="material-symbols-outlined a16-row-ico">key</span><span class="a16-row-body"><span class="a16-row-title">API 密钥</span></span>
+              <span class="material-symbols-outlined a16-row-ico">key</span><span class="a16-row-body"><span class="a16-row-title">API 密钥</span><span class="a16-row-sub">在系统凭据存储中安全保存密钥</span></span>
               <span class="a16-row-val" :class="{ 'settings-state-success': store.aiApiKeyStatus === 'saved' }">{{ aiApiKeyStatusInfo.label }}</span><span class="material-symbols-outlined settings-chevron">chevron_right</span>
             </button>
           </div>
@@ -368,6 +423,7 @@ onUnmounted(() => {
         <section v-else-if="currentPage === 'ai-key'" class="settings-subpage ai-drafting-settings">
           <div class="a16-card settings-key-card">
             <div class="settings-key-status" :class="aiApiKeyStatusInfo.cls"><span class="material-symbols-outlined">{{ aiApiKeyStatusInfo.icon }}</span><strong>{{ aiApiKeyStatusInfo.label }}</strong></div>
+            <p class="settings-key-desc">密钥仅保存在本机凭据存储中，不会写入规则文件。</p>
             <template v-if="aiKeyEditorOpen">
               <label class="a16-field settings-key-input">API 密钥<input v-model="aiApiKeyDraft" class="text-field" type="password" autocomplete="off"></label>
               <div class="settings-key-actions"><button class="btn btn-text" :disabled="savingAIKey" @click="cancelAIKeyEdit">取消</button><button v-if="!aiApiKeyPersistenceUnsupported" class="btn btn-filled" :disabled="savingAIKey || !aiApiKeyDraft" @click="saveAIKey">{{ savingAIKey ? '保存中…' : '保存 API 密钥' }}</button></div>
@@ -381,6 +437,20 @@ onUnmounted(() => {
         </section>
 
         <section v-else-if="currentPage === 'diagnostics'" class="settings-subpage settings-diagnostics-section">
+          <div v-if="platformService?.supported" class="a16-card settings-platform-service">
+            <div class="a16-row">
+              <span class="material-symbols-outlined a16-row-ico" aria-hidden="true">settings_suggest</span>
+              <span class="a16-row-body">
+                <span class="a16-row-title">Linux 系统服务</span>
+                <span class="a16-row-sub">{{ platformService.detail }}</span>
+                <span v-if="platformServiceMessage" class="a16-row-sub" role="status">{{ platformServiceMessage }}</span>
+              </span>
+              <button v-if="!platformService.active" type="button" class="btn btn-tonal"
+                :disabled="!platformService.can_install || installingPlatformService" @click="installPlatformService">
+                {{ installingPlatformService ? '等待管理员授权或安装完成…' : '安装系统服务' }}
+              </button>
+            </div>
+          </div>
           <LogsView embedded initial-tab="logs" :show-tabs="false" />
         </section>
 
@@ -390,7 +460,7 @@ onUnmounted(() => {
             <div v-for="item in runtimeInfo" :key="item.key" class="a16-row"><span class="material-symbols-outlined a16-row-ico">{{ item.icon }}</span><span class="a16-row-body"><span class="a16-row-title">{{ item.key }}</span></span><span class="a16-row-val">{{ item.val }}</span></div>
             <details v-if="capabilityRows.length" class="settings-capability-report">
               <summary><span class="material-symbols-outlined a16-row-ico">memory</span><span class="a16-row-body"><span class="a16-row-title">NotmyFault Platform</span><span class="a16-row-sub">{{ platformReport.platform }}{{ platformReport.session_type ? ' · ' + platformReport.session_type : '' }}</span></span><span class="a16-row-val">{{ availableCapabilityCount }} / {{ capabilityRows.length }} 可用</span><span class="material-symbols-outlined settings-chevron">expand_more</span></summary>
-              <div class="settings-capability-list"><div v-for="row in capabilityRows" :key="row.id" class="a16-row a16-row-sm" :title="row.reason || row.backend"><span class="a16-row-body"><span class="a16-row-title">{{ row.id }}</span></span><span class="a16-row-val" :class="row.cls">{{ row.state }}{{ row.backend ? ' · ' + row.backend : '' }}</span></div></div>
+              <div class="settings-capability-list"><div v-for="row in capabilityRows" :key="row.id" class="a16-row a16-row-sm" :title="row.reason || row.backend"><span class="capability-status-dot" :class="row.cls" aria-hidden="true" /><span class="a16-row-body"><span class="a16-row-title">{{ row.id }}</span><span v-if="row.reason" class="a16-row-sub">{{ row.reason }}</span></span><span class="a16-row-val" :class="row.cls">{{ row.state }}{{ row.backend ? ' · ' + row.backend : '' }}</span></div></div>
             </details>
             <footer class="a16-foot"><span>&copy; 2026 NotmyFault Project</span></footer>
           </div>

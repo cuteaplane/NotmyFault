@@ -1,18 +1,21 @@
 {
     "id": "idle_detect",
     "name": "系统空闲检测",
-    "semantic": "state",
-    "trigger_api": "event-v2",
     "description": "检测系统无键盘鼠标操作的闲置时间，在进入/退出空闲状态时触发",
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.idle_detect",
-    "platforms": ["windows", "linux"],
-    "requires_capabilities": ["idle.query"],
-    "permissions": [
-        "native_api",
-        "external_binary"
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "state",
+    "trigger_api": "event-v2",
+    "sampling_api": "poll-v1",
+    "requires_capabilities": [
+        "idle.query"
     ],
+    "permissions": [],
     "outputs": [
         {
             "name": "state",

@@ -1,12 +1,19 @@
 {
     "id": "system_startup",
     "name": "引擎启动",
-    "semantic": "oneshot",
-    "trigger_api": "event-v2",
     "description": "系统启动后延迟指定秒数触发一次；同一配置在同一次系统启动中只触发一次",
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.system_startup",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "oneshot",
+    "trigger_api": "event-v2",
+    "sampling_api": "poll-v1",
+    "lifecycle": "one_shot",
+    "permissions": [],
     "outputs": [
         {
             "name": "started_at",
@@ -42,6 +49,5 @@
                 "unit": "seconds"
             }
         }
-    ],
-    "lifecycle": "one_shot"
+    ]
 }

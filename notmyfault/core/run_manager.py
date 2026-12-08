@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import copy
 import threading
-import time
-import uuid
 import traceback
-from notmyfault.core.logging import engine_error
+import uuid
 from collections import OrderedDict, deque
+from collections.abc import MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Protocol
+
+from notmyfault.core.graph_runtime import release_graph_state
+from notmyfault.core.logging import engine_error
+
+if TYPE_CHECKING:
+    from notmyfault.core.generation_manager import Generation
 
 MODES = ("single", "queue", "replace", "parallel")
 DEFAULT_MODE = "single"
@@ -19,20 +24,27 @@ DEFAULT_WORKERS = 8
 TERMINAL_STATES = frozenset({"succeeded", "recovered", "failed", "cancelled", "timed_out", "dropped"})
 
 
-def _concurrency_config(rule: dict[str, Any]) -> dict[str, Any]:
-    raw = rule.get("concurrency", {})
-    raw = raw if isinstance(raw, dict) else {}
-    mode = raw.get("mode", DEFAULT_MODE)
-    if mode not in MODES:
-        mode = DEFAULT_MODE
-    result = {"mode": mode, "queue_limit": DEFAULT_QUEUE_LIMIT}
-    for key in ("max_concurrency", "queue_limit"):
-        value = raw.get(key)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            result[key] = value
-    if mode != "parallel":
-        result.setdefault("max_concurrency", DEFAULT_MAX_CONCURRENCY)
-    return result
+def _positive_limit(value: object, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
+
+
+@dataclass(frozen=True, slots=True)
+class _Concurrency:
+    mode: str
+    max_concurrency: int
+    queue_limit: int
+
+    @classmethod
+    def from_rule(cls, rule: dict[str, Any], workers: int) -> _Concurrency:
+        raw = rule.get("concurrency")
+        if not isinstance(raw, dict):
+            raw = {}
+        mode = raw.get("mode", DEFAULT_MODE)
+        if mode not in MODES:
+            mode = DEFAULT_MODE
+        default = workers if mode == "parallel" else DEFAULT_MAX_CONCURRENCY
+        limit = 1 if mode == "replace" else _positive_limit(raw.get("max_concurrency"), default)
+        return cls(mode, limit, _positive_limit(raw.get("queue_limit"), DEFAULT_QUEUE_LIMIT))
 
 
 @dataclass(frozen=True)
@@ -46,9 +58,15 @@ class RunOutcome:
             raise ValueError(f"无效的运行结果：{self.status}")
 
 
+class RunWait(Protocol):
+    def arm(self, callback: Callable[[], None]) -> None: ...
+
+    def close(self) -> None: ...
+
+
 @dataclass(frozen=True)
 class RunSuspension:
-    wait: Any
+    wait: RunWait
 
 
 @dataclass
@@ -57,9 +75,10 @@ class _Run:
     key: str
     rule: dict[str, Any]
     name: str
-    context: dict[str, Any]
+    context: MutableMapping[str, Any]
     cancel: threading.Event
-    generation: Any = None
+    concurrency: _Concurrency
+    generation: Generation | None = None
     state: str = "queued"
     suspension: RunSuspension | None = None
     resume_pending: bool = False
@@ -69,7 +88,7 @@ class _Run:
 class RunManager:
     def __init__(
         self,
-        execute_fn: Callable[[str, dict, str, dict], RunOutcome | None],
+        execute_fn: Callable[[str, dict, str, MutableMapping[str, Any]], RunOutcome | RunSuspension | None],
         on_event: Callable[[str, dict], None] | None = None,
         *,
         max_workers: int = DEFAULT_WORKERS,
@@ -103,7 +122,6 @@ class RunManager:
         self._closed = False
         self._generation = None
         self._effects: deque[Callable[[], Any]] = deque()
-        self._draining = False
         self._drainer: int | None = None
         self._effects_done = threading.Condition(self._lock)
 
@@ -126,16 +144,17 @@ class RunManager:
                     counts[run.state] += 1
             return {**counts, "last_status": self._last_results.get(rule_id)}
 
-    def submit(self, rule_key: str, rule: dict, rule_name: str, context: dict) -> str:
+    def submit(self, rule_key: str, rule: dict, rule_name: str, context: MutableMapping[str, Any]) -> str:
         decision = self._admit(rule_key, rule, rule_name, context)
         self._flush_effects()
         return decision
 
-    def _admit(self, key: str, rule: dict, name: str, context: dict) -> str:
+    def _admit(self, key: str, rule: dict, name: str, context: MutableMapping[str, Any]) -> str:
         run_id = context.setdefault("run", {}).setdefault("id", f"run_{uuid.uuid4().hex}")
         cancel = threading.Event()
-        run = _Run(run_id, key, copy.deepcopy(rule), name, context, cancel, generation=context.get("_generation"))
-        config = _concurrency_config(run.rule)
+        rule = copy.deepcopy(rule)
+        config = _Concurrency.from_rule(rule, self._max_workers)
+        run = _Run(run_id, key, rule, name, context, cancel, config, generation=context.get("_generation"))
         with self._lock:
             if run_id in self._runs or run_id in self._finished:
                 raise ValueError(f"运行 ID 已存在：{run_id}")
@@ -154,10 +173,10 @@ class RunManager:
             if reason:
                 self._finish_locked(run, "dropped", {"reason": reason})
                 return "dropped"
-            if config["mode"] == "single" and (active or queue):
+            if config.mode == "single" and (active or queue):
                 self._finish_locked(run, "dropped", {"reason": "已有运行中的 run"})
                 return "dropped"
-            if config["mode"] == "replace":
+            if config.mode == "replace":
                 for old_id in active:
                     previous = self._runs[old_id]
                     previous.cancel.set()
@@ -165,11 +184,11 @@ class RunManager:
                         self._queue_resume_locked(previous)
                 while queue:
                     self._finish_locked(queue.popleft(), "dropped", {"reason": "被新触发的 run 替换"})
-            can_start = not queue and self._worker_count < self._max_workers and len(active) < (1 if config["mode"] == "replace" else config.get("max_concurrency", self._max_workers))
+            can_start = not queue and self._worker_count < self._max_workers and len(active) < config.max_concurrency
             if can_start:
                 self._start_locked(run)
                 return "started"
-            if len(queue) >= config["queue_limit"]:
+            if len(queue) >= config.queue_limit:
                 self._finish_locked(run, "dropped", {"reason": "排队已满"})
                 return "dropped"
             if sum(len(items) for items in self._queues.values()) >= self._max_pending:
@@ -285,18 +304,15 @@ class RunManager:
             self._resumable.clear()
             self._ready.clear()
             self._ready_set.clear()
+            self._idle.notify_all()
             if self._executor is not None:
                 self._effects.append(lambda: self._executor.shutdown(wait=False, cancel_futures=False))
         self._flush_effects()
 
     def wait_for_idle(self, timeout: float = 60.0) -> bool:
-        deadline = time.monotonic() + timeout
         with self._idle:
-            while self._worker_count or any(run.suspension is not None for run in self._runs.values()):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._idle.wait(remaining)
+            if not self._idle.wait_for(lambda: not self._runs, timeout):
+                return False
         self._flush_effects()
         return True
 
@@ -316,12 +332,7 @@ class RunManager:
         if run.suspension is not None:
             run.suspension.wait.close()
             run.suspension = None
-        callback = run.context.pop("_cancel_graph", None)
-        if callback is not None and status == "cancelled":
-            callback()
-        execution = run.context.pop("_graph_execution", None)
-        if execution is not None:
-            execution.close()
+        release_graph_state(run.context, cancelled=status == "cancelled")
         observation = run.context.get("_event_observation")
         if observation is not None:
             observation.close()
@@ -375,10 +386,16 @@ class RunManager:
         finally:
             self._return_worker(run, outcome)
 
-    def _return_worker(self, run: _Run, outcome: RunOutcome) -> None:
+    def _return_worker(self, run: _Run, outcome: RunOutcome | RunSuspension) -> None:
         with self._idle:
             self._worker_count -= 1
-            if isinstance(outcome, RunSuspension) and not run.cancel.is_set() and not self._closed:
+            if isinstance(outcome, RunSuspension):
+                reason = self._generation_drop_reason(run, self._generation)
+                if reason or run.key in self._removed or run.cancel.is_set() or self._closed:
+                    run.cancel.set()
+                    outcome.wait.close()
+                    outcome = RunOutcome("cancelled", {"failure_kind": "cancelled"})
+            if isinstance(outcome, RunSuspension):
                 run.suspension = outcome
                 self._effects.append(lambda: outcome.wait.arm(lambda: self._resume(run.id)))
                 self._dispatch_locked()
@@ -438,8 +455,7 @@ class RunManager:
             if not queue:
                 continue
             run = queue[0]
-            config = _concurrency_config(run.rule)
-            if len(self._active.get(key, ())) < (1 if config["mode"] == "replace" else config.get("max_concurrency", self._max_workers)):
+            if len(self._active.get(key, ())) < run.concurrency.max_concurrency:
                 self._start_locked(queue.popleft())
                 stalled = 0
             else:
@@ -453,14 +469,11 @@ class RunManager:
         with self._effects_done:
             if self._drainer == threading.get_ident():
                 return
-            while self._draining:
-                self._effects_done.wait()
-            self._draining = True
+            self._effects_done.wait_for(lambda: self._drainer is None)
             self._drainer = threading.get_ident()
         while True:
             with self._effects_done:
                 if not self._effects:
-                    self._draining = False
                     self._drainer = None
                     self._effects_done.notify_all()
                     return

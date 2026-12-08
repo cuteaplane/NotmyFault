@@ -1,12 +1,18 @@
 {
     "id": "usb_insert",
     "name": "U盘插入监控",
-    "semantic": "oneshot",
-    "trigger_api": "event-v2",
     "description": "监控可移动磁盘(U盘)的插入事件",
     "version_code": 1,
     "version": "1.0",
     "package_name": "io.github.notmyfault.usb_insert",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "oneshot",
+    "trigger_api": "event-v2",
+    "sampling_api": "poll-v1",
+    "permissions": [],
     "outputs": [
         {
             "name": "drive_letter",
@@ -29,9 +35,5 @@
             "default": "ANY",
             "placeholder": "Windows: E:；Linux: /media/user/USB；ANY 表示任意设备"
         }
-    ],
-    "platforms": [
-        "windows",
-        "linux"
     ]
 }

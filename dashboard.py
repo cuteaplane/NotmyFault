@@ -327,7 +327,7 @@ class DashboardAPI:
                 )
                 if sibling:
                     command = [sibling]
-                elif os.path.exists(os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")):
+                elif os.path.exists(os.path.join(PROJECT_ROOT, "engine.py")):
                     command = [sys.executable, "--engine"]
                 else:
                     return {
@@ -341,13 +341,13 @@ class DashboardAPI:
             except Exception as e:
                 return {"ok": False, "error": str(e)}
         else:
-            pyw = os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")
-            if not os.path.exists(pyw):
-                return {"ok": False, "error": f"找不到 {pyw}"}
+            engine_entry = os.path.join(PROJECT_ROOT, "engine.py")
+            if not os.path.exists(engine_entry):
+                return {"ok": False, "error": f"找不到 {engine_entry}"}
             try:
                 from notmyfault.platform.platform_support import launch_python_entry
 
-                launch_python_entry(pyw)
+                launch_python_entry(engine_entry)
             except Exception as e:
                 return {"ok": False, "error": str(e)}
 
@@ -436,7 +436,7 @@ class DashboardAPI:
         """通过 pywebview bridge 转发 Dashboard 的 JSON API 请求"""
         if not isinstance(path, str) or not path.startswith("/api/"):
             return {"ok": False, "error": "无效的 API 路径", "status": 400}
-        timeout = 30 if path == "/api/rules/draft/ai" else 5
+        timeout = 125 if path == "/api/rules/draft/ai" else 30
         return self._auth_request(path, method.upper(), data, timeout=timeout, value_encoding=value_encoding)
 
     def get_engine_status(self) -> dict:
@@ -452,6 +452,16 @@ class DashboardAPI:
 
     def get_api_token(self) -> str:
         return self._get_api_token()
+
+    def get_platform_service_status(self) -> dict:
+        from notmyfault.platform.linux.service_install import status
+
+        return status()
+
+    def install_platform_service(self) -> dict:
+        from notmyfault.platform.linux.service_install import install
+
+        return install()
 
     def get_auto_start(self) -> dict:
         try:
@@ -526,12 +536,25 @@ class _DashboardStaticHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class _DashboardStaticHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_EXCLUSIVEADDRUSE,
+                1,
+            )
+        super().server_bind()
+
+
 def _start_static_server(directory, port=DASHBOARD_PORT):
     """pywebview 从 file:// 加载 ES 模块会被 CORS 拦截，因此用本地 HTTP 服务托管并在端口占用时递增重试"""
     Handler = functools.partial(_DashboardStaticHandler, directory=directory)
     for p in range(port, port + 20):
         try:
-            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            httpd = _DashboardStaticHTTPServer(("127.0.0.1", p), Handler)
             httpd.daemon_threads = True
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             version = int(os.path.getmtime(os.path.join(directory, "index.html")))
@@ -543,11 +566,14 @@ def _start_static_server(directory, port=DASHBOARD_PORT):
 
 def _ensure_dashboard_build():
     """源码或构建配置比 index.html 新时重新构建，发行包直接使用随包产物。"""
-    root = Path(PROJECT_ROOT) / "dashboard"
+    from notmyfault.application_paths import is_deb_installation
+
+    project = Path(PROJECT_ROOT)
+    root = project / "dashboard"
     index = root / "dist" / "index.html"
+    if getattr(sys, "frozen", False) or is_deb_installation(project):
+        return index.is_file()
     if index.is_file():
-        if getattr(sys, "frozen", False):
-            return True
         inputs = [root / name for name in (
             "index.html", "package.json", "package-lock.json", "vite.config.js",
         )]
@@ -599,11 +625,14 @@ def _resolve_dashboard_url():
     return None, None
 
 def main():
+    if sys.platform.startswith("linux"):
+        from notmyfault.platform.platform_support import restore_snap_host_environ
+
+        restore_snap_host_environ()
+        _patch_qt_permission_policy()
+
     preload = threading.Thread(target=_preload_webview, name="webview-preload", daemon=True)
     preload.start()
-
-    if sys.platform.startswith("linux"):
-        _patch_qt_permission_policy()
 
     from notmyfault.application_paths import ApplicationPaths
 
@@ -629,114 +658,129 @@ def main():
     if control_server is None:
         return
 
-    # 每次启动都调用协议注册器，注册器内部保持幂等
+    static_httpd = None
     try:
-        from Win_toaster.AUMID_Register import register_protocol
-        register_protocol()
-    except Exception:
-        pass
-
-    dashboard_url, _static_httpd = _resolve_dashboard_url()
-    if not dashboard_url:
-        print("[Dashboard] 找不到 dashboard/dist 构建产物", file=sys.stderr)
-        control_server.shutdown()
-        control_server.server_close()
-        _remove_control_secret(paths.dashboard_control_token_file, control_secret)
-        return
-    if "--first-run" in sys.argv:
-        dashboard_url += "&first_run=1"
-
-    preload.join()
-    import webview
-
-    api = DashboardAPI(paths)
-
-    window = webview.create_window(
-        title="NotmyFault",
-        url=dashboard_url,
-        js_api=api,
-        width=960,
-        height=720,
-        min_size=(640, 480),
-        confirm_close=False,
-        background_color='#1b1b21',
-    )
-    api._window = window
-
-    def watch_show_requests():
-        while True:
-            show_requested.wait()
-            show_requested.clear()
+        if os.name == "nt":
+            # 每次启动都调用协议注册器，注册器内部保持幂等
             try:
-                window.restore()
-                window.show()
+                from Win_toaster.AUMID_Register import register_protocol
+                register_protocol()
             except Exception:
                 pass
 
-    threading.Thread(target=watch_show_requests, daemon=True).start()
-
-    def watch_quit_requests():
-        quit_requested.wait()
-        try:
-            window.destroy()
-        except Exception as error:
-            print(f"[Dashboard] 关闭窗口失败: {error}", file=sys.stderr)
-
-    threading.Thread(target=watch_quit_requests, daemon=True).start()
-
-    if os.name == "nt":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "notmyfault.dashboard"
-            )
-        except Exception:
-            pass
-
-    def on_closing():
-        print("[Dashboard] 窗口正在关闭...")
-        if quit_requested.is_set():
+        dashboard_url, static_httpd = _resolve_dashboard_url()
+        if not dashboard_url:
+            print("[Dashboard] 找不到 dashboard/dist 构建产物", file=sys.stderr)
             return
+        if "--first-run" in sys.argv:
+            dashboard_url += "&first_run=1"
+
+        preload.join()
+        import webview
+
+        api = DashboardAPI(paths)
+
+        window = webview.create_window(
+            title="NotmyFault",
+            url=dashboard_url,
+            js_api=api,
+            width=960,
+            height=720,
+            min_size=(640, 480),
+            confirm_close=False,
+            background_color='#1b1b21',
+        )
+        api._window = window
+
+        def watch_show_requests():
+            while True:
+                show_requested.wait()
+                show_requested.clear()
+                try:
+                    window.restore()
+                    window.show()
+                except Exception:
+                    pass
+
+        threading.Thread(target=watch_show_requests, daemon=True).start()
+
+        def watch_quit_requests():
+            quit_requested.wait()
+            try:
+                window.destroy()
+            except Exception as error:
+                print(f"[Dashboard] 关闭窗口失败: {error}", file=sys.stderr)
+
+        threading.Thread(target=watch_quit_requests, daemon=True).start()
+
         if os.name == "nt":
             try:
                 import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                    "notmyfault.dashboard"
+                )
+            except Exception:
+                pass
 
-                if ctypes.windll.user32.GetSystemMetrics(0x2000):
+        def on_closing():
+            print("[Dashboard] 窗口正在关闭...")
+            if quit_requested.is_set():
+                return
+            if os.name == "nt":
+                try:
+                    import ctypes
+
+                    if ctypes.windll.user32.GetSystemMetrics(0x2000):
+                        return
+                except Exception as error:
+                    print(f"[Dashboard] 无法检查 Windows 关机状态: {error}", file=sys.stderr)
                     return
-            except Exception as error:
-                print(f"[Dashboard] 无法检查 Windows 关机状态: {error}", file=sys.stderr)
-                return
-        with api._dashboard_settings_lock:
-            if not api._dashboard_settings["resident_on_close"]:
-                return
-        window.hide()
-        print("[Dashboard] 窗口已隐藏")
-        return False
-    window.events.closing += on_closing
-    window.events.closed += lambda: print("[Dashboard] 窗口已关闭")
+            with api._dashboard_settings_lock:
+                if not api._dashboard_settings["resident_on_close"]:
+                    return
+            window.hide()
+            print("[Dashboard] 窗口已隐藏")
+            return False
+        window.events.closing += on_closing
+        window.events.closed += lambda: print("[Dashboard] 窗口已关闭")
 
-    try:
-        webview_options = {
-            "private_mode": False,
-            "storage_path": str(paths.config_dir / "dashboard-webview"),
-        }
-        if sys.platform.startswith("linux"):
-            webview.start(gui="qt", **webview_options)
-        else:
-            webview.start(**webview_options)
-    except KeyboardInterrupt:
-        pass
-    control_server.shutdown()
-    control_server.server_close()
-    _remove_control_secret(paths.dashboard_control_token_file, control_secret)
-    print("[Dashboard] 已退出")
+        try:
+            webview_options = {
+                "private_mode": False,
+                "storage_path": str(paths.config_dir / "dashboard-webview"),
+            }
+            if sys.platform.startswith("linux"):
+                webview.start(gui="qt", **webview_options)
+            else:
+                webview.start(**webview_options)
+        except KeyboardInterrupt:
+            pass
+        print("[Dashboard] 已退出")
+    finally:
+        try:
+            if static_httpd is not None:
+                try:
+                    static_httpd.shutdown()
+                finally:
+                    static_httpd.server_close()
+        finally:
+            try:
+                control_server.shutdown()
+            finally:
+                try:
+                    control_server.server_close()
+                finally:
+                    _remove_control_secret(
+                        paths.dashboard_control_token_file,
+                        control_secret,
+                    )
 
 
 if __name__ == "__main__":
     if "--engine" in sys.argv:
-        engine_entry = os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")
+        engine_entry = os.path.join(PROJECT_ROOT, "engine.py")
         if not os.path.exists(engine_entry):
-            raise SystemExit("找不到 NOTMYFAULT.pyw 引擎入口")
+            raise SystemExit("找不到 engine.py 引擎入口")
         import runpy
         runpy.run_path(engine_entry, run_name="__main__")
     else:

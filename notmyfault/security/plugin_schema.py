@@ -1,9 +1,10 @@
 import json
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+import notmyfault.platform
 
 from notmyfault.core.data_types import (
     BUILTIN_TYPES, DataTypeError, field_type, normalize_type,
@@ -14,7 +15,7 @@ _REQUIRED_META_FIELDS = {"id", "name", "description", "version_code", "version",
 _TRIGGER_OPTIONAL_FIELDS = {
     "semantic", "params", "permissions", "origin", "trigger_api", "platforms",
     "entrypoints", "outputs", "build", "contributes",
-    "requires_capabilities", "engines", "security", "author",
+    "requires_capabilities", "optional_capabilities", "engines", "security", "author",
     "lifecycle", "state_key", "state_filter", "previous_state_output",
     "debounce_seconds", "event_queue_size", "overflow", "coalesce_key",
     "state_mode", "state_initial_value", "state_partition_key", "state_untracked", "state_hysteresis",
@@ -23,7 +24,7 @@ _TRIGGER_OPTIONAL_FIELDS = {
 _ACTION_OPTIONAL_FIELDS = {
     "params", "permissions", "origin", "execution_api",
     "outputs", "platforms", "entrypoints", "build", "idempotent",
-    "cancellation_api", "contributes", "requires_capabilities",
+    "cancellation_api", "contributes", "requires_capabilities", "optional_capabilities",
     "execution_mode", "engines", "security", "author",
 }
 _ALLOWED_EXECUTION_MODES = {"in-process", "isolated"}
@@ -111,15 +112,6 @@ def admin_executables(meta: Any) -> set[str]:
         if isinstance(name, str) and name
     }
 
-
-def current_platform_name() -> str:
-    if sys.platform == "win32":
-        return "windows"
-    if sys.platform.startswith("linux"):
-        return "linux"
-    if sys.platform == "darwin":
-        return "macos"
-    return sys.platform
 
 PERM_RISK_NONE = "none"
 PERM_RISK_LOW = "low"
@@ -307,6 +299,151 @@ def _validate_contribution_items(
     return items
 
 
+def _validate_contribution_commands(commands, errors):
+    for index, command in enumerate(commands):
+        prefix = f"contributes.commands[{index}]"
+        for key in ("title", "description"):
+            if key in command and not isinstance(command[key], str):
+                errors.append(f"{prefix}.{key} 必须是字符串")
+        handler = command.get("handler")
+        if not isinstance(handler, str) or ":" not in handler:
+            errors.append(f"{prefix}.handler 必须是“相对.py路径:函数名”")
+            continue
+        entrypoint, symbol = handler.rsplit(":", 1)
+        if not entrypoint.endswith(".py") or not _relative_plugin_path_ok(entrypoint):
+            errors.append(f"{prefix}.handler 必须位于插件目录内")
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", symbol):
+            errors.append(f"{prefix}.handler 函数名无效")
+
+
+def _validate_contribution_views(views, command_ids, errors):
+    for index, view in enumerate(views):
+        prefix = f"contributes.views[{index}]"
+        for key in ("title", "description"):
+            if key in view and not isinstance(view[key], str):
+                errors.append(f"{prefix}.{key} 必须是字符串")
+        page = view.get("page")
+        if not isinstance(page, str) or not page.endswith(".html"):
+            errors.append(f"{prefix}.page 必须是相对 .html 文件路径")
+        elif not _relative_plugin_path_ok(page):
+            errors.append(f"{prefix}.page 必须位于插件目录内")
+        allowed_commands = view.get("commands", [])
+        if not isinstance(allowed_commands, list):
+            errors.append(f"{prefix}.commands 必须是数组")
+        else:
+            for command_id in allowed_commands:
+                if not isinstance(command_id, str) or command_id not in command_ids:
+                    errors.append(
+                        f"{prefix}.commands 引用了未声明命令: {command_id!r}"
+                    )
+        window_controls = view.get("window_controls", [])
+        if not isinstance(window_controls, list):
+            errors.append(f"{prefix}.window_controls 必须是数组")
+        else:
+            for action in window_controls:
+                if action not in ("minimize", "restore"):
+                    errors.append(
+                        f"{prefix}.window_controls 包含无效操作: {action!r}"
+                    )
+
+
+def _validate_contribution_data_types(data_types, errors):
+    for index, data_type in enumerate(data_types):
+        prefix = f"contributes.data_types[{index}]"
+        version = data_type.get("version")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            errors.append(f"{prefix}.version 必须是大于 0 的整数")
+        binding = data_type.get("binding", "private")
+        if not isinstance(binding, str) or binding not in _DATA_BINDING_POLICIES:
+            errors.append(f"{prefix}.binding 必须为 private 或 shared")
+        if binding == "shared" and "schema" not in data_type:
+            errors.append(f"{prefix}.schema 是共享类型的必填字段")
+        if "schema" in data_type:
+            _validate_value_type(data_type["schema"], f"{prefix}.schema", errors)
+        if "label" in data_type and not isinstance(data_type["label"], str):
+            errors.append(f"{prefix}.label 必须是字符串")
+
+
+def _validate_contribution_editors(editors, params, param_names, command_ids, view_ids, data_type_ids, errors):
+    editor_params: set[str] = set()
+    for index, editor in enumerate(editors):
+        prefix = f"contributes.parameter_editors[{index}]"
+        parameter = editor.get("parameter")
+        param = next(
+            (
+                item for item in params
+                if isinstance(item, dict) and item.get("name") == parameter
+            ),
+            None,
+        ) if isinstance(params, list) else None
+        if not isinstance(parameter, str) or parameter not in param_names:
+            errors.append(f"{prefix}.parameter 引用了未声明参数: {parameter!r}")
+        elif parameter in editor_params:
+            errors.append(f"参数 {parameter!r} 声明了多个 parameter_editor")
+        else:
+            editor_params.add(parameter)
+        is_plugin_data = isinstance(param, dict) and param.get("type") == "plugin_data"
+        has_data_type = "data_type" in editor
+        has_value_type = "value_type" in editor
+        if is_plugin_data:
+            if not has_data_type:
+                errors.append(f"{prefix}.data_type 是 plugin_data 参数的必填字段")
+            elif not isinstance(editor.get("data_type"), str) or editor.get("data_type") not in data_type_ids:
+                errors.append(
+                    f"{prefix}.data_type 引用了未声明数据类型: {editor.get('data_type')!r}"
+                )
+            if has_value_type:
+                errors.append(f"{prefix}.value_type 不能用于 plugin_data 参数")
+        elif isinstance(param, dict):
+            if has_data_type:
+                errors.append(f"{prefix}.data_type 只能用于 plugin_data 参数")
+            if not has_value_type:
+                errors.append(f"{prefix}.value_type 是普通参数编辑器的必填字段")
+            elif not _validate_value_type(editor.get("value_type"), f"{prefix}.value_type", errors):
+                pass
+            elif editor.get("value_type") != param.get("value_type"):
+                errors.append(
+                    f"{prefix}.value_type 必须与参数 {parameter!r} 的 value_type 一致"
+                )
+        if not isinstance(editor.get("command"), str) or editor.get("command") not in command_ids:
+            errors.append(
+                f"{prefix}.command 引用了未声明命令: {editor.get('command')!r}"
+            )
+        if "view" in editor and (not isinstance(editor.get("view"), str) or editor.get("view") not in view_ids):
+            errors.append(
+                f"{prefix}.view 引用了未声明视图: {editor.get('view')!r}"
+            )
+        ui = editor.get("ui")
+        if not isinstance(ui, dict):
+            errors.append(f"{prefix}.ui 必须是对象")
+        else:
+            for key in ui:
+                if key not in _PARAMETER_EDITOR_UI_FIELDS:
+                    errors.append(f"{prefix}.ui 包含未知字段: '{key}'")
+            if not isinstance(ui.get("control", "button"), str) or ui.get("control", "button") not in _EDITOR_CONTROLS:
+                errors.append(f"{prefix}.ui.control 目前仅支持 button")
+            for key in ("icon", "label", "busy_label", "empty_label", "description"):
+                if key in ui and not isinstance(ui[key], str):
+                    errors.append(f"{prefix}.ui.{key} 必须是字符串")
+    return editor_params
+
+
+def _validate_plugin_data_params(params, data_type_ids, editor_params, errors):
+    if isinstance(params, list):
+        for index, param in enumerate(params):
+            if not isinstance(param, dict) or param.get("type") != "plugin_data":
+                continue
+            if not isinstance(param.get("data_type"), str) or param.get("data_type") not in data_type_ids:
+                errors.append(
+                    f"params[{index}].data_type 引用了未声明数据类型: "
+                    f"{param.get('data_type')!r}"
+                )
+            if not isinstance(param.get("name"), str) or param.get("name") not in editor_params:
+                errors.append(
+                    f"params[{index}] (type=plugin_data) 必须声明 parameter_editor"
+                )
+
+
 def _validate_contributes_field(
     contributes: Any,
     params: Any,
@@ -361,138 +498,13 @@ def _validate_contributes_field(
         for item in params if isinstance(item, dict) and isinstance(item.get("name"), str)
     } if isinstance(params, list) else set()
 
-    for index, command in enumerate(commands):
-        prefix = f"contributes.commands[{index}]"
-        for key in ("title", "description"):
-            if key in command and not isinstance(command[key], str):
-                errors.append(f"{prefix}.{key} 必须是字符串")
-        handler = command.get("handler")
-        if not isinstance(handler, str) or ":" not in handler:
-            errors.append(f"{prefix}.handler 必须是“相对.py路径:函数名”")
-            continue
-        entrypoint, symbol = handler.rsplit(":", 1)
-        if not entrypoint.endswith(".py") or not _relative_plugin_path_ok(entrypoint):
-            errors.append(f"{prefix}.handler 必须位于插件目录内")
-        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", symbol):
-            errors.append(f"{prefix}.handler 函数名无效")
-
-    for index, view in enumerate(views):
-        prefix = f"contributes.views[{index}]"
-        for key in ("title", "description"):
-            if key in view and not isinstance(view[key], str):
-                errors.append(f"{prefix}.{key} 必须是字符串")
-        page = view.get("page")
-        if not isinstance(page, str) or not page.endswith(".html"):
-            errors.append(f"{prefix}.page 必须是相对 .html 文件路径")
-        elif not _relative_plugin_path_ok(page):
-            errors.append(f"{prefix}.page 必须位于插件目录内")
-        allowed_commands = view.get("commands", [])
-        if not isinstance(allowed_commands, list):
-            errors.append(f"{prefix}.commands 必须是数组")
-        else:
-            for command_id in allowed_commands:
-                if command_id not in command_ids:
-                    errors.append(
-                        f"{prefix}.commands 引用了未声明命令: {command_id!r}"
-                    )
-        window_controls = view.get("window_controls", [])
-        if not isinstance(window_controls, list):
-            errors.append(f"{prefix}.window_controls 必须是数组")
-        else:
-            for action in window_controls:
-                if action not in ("minimize", "restore"):
-                    errors.append(
-                        f"{prefix}.window_controls 包含无效操作: {action!r}"
-                    )
-
-    for index, data_type in enumerate(data_types):
-        prefix = f"contributes.data_types[{index}]"
-        version = data_type.get("version")
-        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-            errors.append(f"{prefix}.version 必须是大于 0 的整数")
-        binding = data_type.get("binding", "private")
-        if binding not in _DATA_BINDING_POLICIES:
-            errors.append(f"{prefix}.binding 必须为 private 或 shared")
-        if binding == "shared" and "schema" not in data_type:
-            errors.append(f"{prefix}.schema 是共享类型的必填字段")
-        if "schema" in data_type:
-            _validate_value_type(data_type["schema"], f"{prefix}.schema", errors)
-        if "label" in data_type and not isinstance(data_type["label"], str):
-            errors.append(f"{prefix}.label 必须是字符串")
-    editor_params: set[str] = set()
-    for index, editor in enumerate(editors):
-        prefix = f"contributes.parameter_editors[{index}]"
-        parameter = editor.get("parameter")
-        param = next(
-            (
-                item for item in params
-                if isinstance(item, dict) and item.get("name") == parameter
-            ),
-            None,
-        ) if isinstance(params, list) else None
-        if parameter not in param_names:
-            errors.append(f"{prefix}.parameter 引用了未声明参数: {parameter!r}")
-        elif parameter in editor_params:
-            errors.append(f"参数 {parameter!r} 声明了多个 parameter_editor")
-        else:
-            editor_params.add(parameter)
-        is_plugin_data = isinstance(param, dict) and param.get("type") == "plugin_data"
-        has_data_type = "data_type" in editor
-        has_value_type = "value_type" in editor
-        if is_plugin_data:
-            if not has_data_type:
-                errors.append(f"{prefix}.data_type 是 plugin_data 参数的必填字段")
-            elif editor.get("data_type") not in data_type_ids:
-                errors.append(
-                    f"{prefix}.data_type 引用了未声明数据类型: {editor.get('data_type')!r}"
-                )
-            if has_value_type:
-                errors.append(f"{prefix}.value_type 不能用于 plugin_data 参数")
-        elif isinstance(param, dict):
-            if has_data_type:
-                errors.append(f"{prefix}.data_type 只能用于 plugin_data 参数")
-            if not has_value_type:
-                errors.append(f"{prefix}.value_type 是普通参数编辑器的必填字段")
-            elif not _validate_value_type(editor.get("value_type"), f"{prefix}.value_type", errors):
-                pass
-            elif editor.get("value_type") != param.get("value_type"):
-                errors.append(
-                    f"{prefix}.value_type 必须与参数 {parameter!r} 的 value_type 一致"
-                )
-        if editor.get("command") not in command_ids:
-            errors.append(
-                f"{prefix}.command 引用了未声明命令: {editor.get('command')!r}"
-            )
-        if "view" in editor and editor.get("view") not in view_ids:
-            errors.append(
-                f"{prefix}.view 引用了未声明视图: {editor.get('view')!r}"
-            )
-        ui = editor.get("ui")
-        if not isinstance(ui, dict):
-            errors.append(f"{prefix}.ui 必须是对象")
-        else:
-            for key in ui:
-                if key not in _PARAMETER_EDITOR_UI_FIELDS:
-                    errors.append(f"{prefix}.ui 包含未知字段: '{key}'")
-            if ui.get("control", "button") not in _EDITOR_CONTROLS:
-                errors.append(f"{prefix}.ui.control 目前仅支持 button")
-            for key in ("icon", "label", "busy_label", "empty_label", "description"):
-                if key in ui and not isinstance(ui[key], str):
-                    errors.append(f"{prefix}.ui.{key} 必须是字符串")
-
-    if isinstance(params, list):
-        for index, param in enumerate(params):
-            if not isinstance(param, dict) or param.get("type") != "plugin_data":
-                continue
-            if param.get("data_type") not in data_type_ids:
-                errors.append(
-                    f"params[{index}].data_type 引用了未声明数据类型: "
-                    f"{param.get('data_type')!r}"
-                )
-            if param.get("name") not in editor_params:
-                errors.append(
-                    f"params[{index}] (type=plugin_data) 必须声明 parameter_editor"
-                )
+    _validate_contribution_commands(commands, errors)
+    _validate_contribution_views(views, command_ids, errors)
+    _validate_contribution_data_types(data_types, errors)
+    editor_params = _validate_contribution_editors(
+        editors, params, param_names, command_ids, view_ids, data_type_ids, errors
+    )
+    _validate_plugin_data_params(params, data_type_ids, editor_params, errors)
     return errors
 
 
@@ -502,17 +514,7 @@ def _declared_permissions(meta: Dict[str, Any]) -> List[str]:
     return perms if isinstance(perms, list) else []
 
 
-def validate_plugin_meta(
-    meta: Dict[str, Any], plugin_type: str
-) -> Tuple[bool, List[str]]:
-    if plugin_type not in ("trigger", "action", "triggers", "actions"):
-        return False, [f"未知插件类型: '{plugin_type}'（应为 trigger 或 action）"]
-
-    errors: List[str] = []
-
-    if not isinstance(meta, dict):
-        return False, ["插件元数据不是有效的 JSON 对象"]
-
+def _validate_meta_identity(meta, plugin_type, errors):
     for field in sorted(_REQUIRED_META_FIELDS):
         if field not in meta:
             errors.append(f"缺少必填字段: {field}")
@@ -556,74 +558,77 @@ def validate_plugin_meta(
     if plugin_type in ("trigger", "triggers") and meta.get("trigger_api") != "event-v2":
         errors.append("trigger 插件必须声明 trigger_api=event-v2")
 
-    if plugin_type in ("trigger", "triggers"):
-        if "sampling_api" in meta and (meta["sampling_api"] != "poll-v1" or meta.get("trigger_api") != "event-v2"):
-            errors.append("sampling_api 必须为 poll-v1，且 trigger_api 必须为 event-v2")
-        if meta.get("lifecycle", "continuous") not in ("continuous", "one_shot"):
-            errors.append("lifecycle 必须为 continuous 或 one_shot")
-        if meta.get("overflow", "drop_oldest") not in ("drop_oldest", "coalesce"):
-            errors.append("overflow 必须为 drop_oldest 或 coalesce")
-        if meta.get("overflow") == "coalesce" and not meta.get("coalesce_key"):
-            errors.append("coalesce 必须声明 coalesce_key")
-        capacity = meta.get("event_queue_size", 200)
-        if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 10000:
-            errors.append("event_queue_size 必须为 1 到 10000 之间的整数")
-        delay = meta.get("debounce_seconds", 0)
-        if isinstance(delay, bool) or not isinstance(delay, (float, int)) or not 0 <= delay <= 3600:
-            errors.append("debounce_seconds 必须为 0 到 3600 之间的秒数")
-        names = {item.get("name") for item in meta.get("outputs", []) if isinstance(item, dict) and isinstance(item.get("name"), str)}
-        for key in ("state_key", "state_partition_key", "previous_state_output", "coalesce_key"):
-            if key in meta and (not isinstance(meta[key], str) or meta[key] not in names):
-                errors.append(f"{key} 必须引用已声明的输出字段")
-        if meta.get("state_mode", "edge") not in ("edge", "level"):
-            errors.append("state_mode 必须为 edge 或 level")
-        if meta.get("semantic") == "state" and not meta.get("state_key"):
-            errors.append("state 触发器必须声明 state_key")
-        if "state_untracked" in meta and not isinstance(meta["state_untracked"], list):
-            errors.append("state_untracked 必须为数组")
-        hysteresis = meta.get("state_hysteresis")
-        if hysteresis is not None:
-            parameters = {item.get("name") for item in meta.get("params", []) if isinstance(item, dict)}
-            allowed = {"value", "threshold_param", "direction_param", "margin", "threshold", "direction", "active_value", "when", "guard"}
-            if not isinstance(hysteresis, dict) or set(hysteresis) - allowed or not {"value", "margin"}.issubset(hysteresis):
-                errors.append("state_hysteresis 必须声明 value 和 margin")
-            else:
-                if not isinstance(hysteresis["value"], str) or hysteresis["value"] not in names:
-                    errors.append("state_hysteresis.value 必须引用已声明的输出字段")
-                for key in ("threshold", "direction"):
-                    if (key in hysteresis) == (key + "_param" in hysteresis):
-                        errors.append(f"state_hysteresis 必须声明 {key} 或 {key}_param 中的一项")
-                    if key + "_param" in hysteresis and (not isinstance(hysteresis[key + "_param"], str) or hysteresis[key + "_param"] not in parameters):
-                        errors.append(f"state_hysteresis.{key}_param 必须引用已声明的参数")
-                margin = hysteresis["margin"]
-                if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= 100:
-                    errors.append("state_hysteresis.margin 必须为 0 到 100 之间的数字")
-                if "threshold" in hysteresis and (isinstance(hysteresis["threshold"], bool) or not isinstance(hysteresis["threshold"], (float, int))):
-                    errors.append("state_hysteresis.threshold 必须为数字")
-                if "direction" in hysteresis and hysteresis["direction"] not in ("above", "below"):
-                    errors.append("state_hysteresis.direction 必须为 above 或 below")
-                for key, available in (("when", parameters), ("guard", names)):
-                    if key in hysteresis and (not isinstance(hysteresis[key], dict) or any(name not in available for name in hysteresis[key])):
-                        errors.append(f"state_hysteresis.{key} 必须引用已声明的字段")
-        state_filter = meta.get("state_filter", {})
-        if not isinstance(state_filter, dict) or set(state_filter) - {"param", "cases", "default"}:
-            errors.append("state_filter 必须是包含 param、cases、default 的对象")
-        else:
-            cases = state_filter.get("cases", {})
-            if not isinstance(cases, dict):
-                errors.append("state_filter.cases 必须为对象")
-            else:
-                parameters = {item.get("name") for item in meta.get("params", []) if isinstance(item, dict)}
-                if "param" in state_filter and (not isinstance(state_filter["param"], str) or state_filter["param"] not in parameters):
-                    errors.append("state_filter.param 必须引用已声明的参数")
-                for conditions in [*cases.values(), state_filter.get("default", {})]:
-                    if not isinstance(conditions, dict) or any(key not in names for key in conditions):
-                        errors.append("state_filter 条件必须引用已声明的输出字段")
-                        continue
-                    for expected in conditions.values():
-                        if isinstance(expected, dict) and (set(expected) != {"config"} or not isinstance(expected["config"], str) or expected["config"] not in parameters):
-                            errors.append("state_filter.config 必须引用已声明的参数")
 
+def _validate_trigger_fields(meta, errors):
+    if "sampling_api" in meta and (meta["sampling_api"] != "poll-v1" or meta.get("trigger_api") != "event-v2"):
+        errors.append("sampling_api 必须为 poll-v1，且 trigger_api 必须为 event-v2")
+    if meta.get("lifecycle", "continuous") not in ("continuous", "one_shot"):
+        errors.append("lifecycle 必须为 continuous 或 one_shot")
+    if meta.get("overflow", "drop_oldest") not in ("drop_oldest", "coalesce"):
+        errors.append("overflow 必须为 drop_oldest 或 coalesce")
+    if meta.get("overflow") == "coalesce" and not meta.get("coalesce_key"):
+        errors.append("coalesce 必须声明 coalesce_key")
+    capacity = meta.get("event_queue_size", 200)
+    if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 10000:
+        errors.append("event_queue_size 必须为 1 到 10000 之间的整数")
+    delay = meta.get("debounce_seconds", 0)
+    if isinstance(delay, bool) or not isinstance(delay, (float, int)) or not 0 <= delay <= 3600:
+        errors.append("debounce_seconds 必须为 0 到 3600 之间的秒数")
+    names = {item.get("name") for item in meta.get("outputs", []) if isinstance(item, dict) and isinstance(item.get("name"), str)}
+    for key in ("state_key", "state_partition_key", "previous_state_output", "coalesce_key"):
+        if key in meta and (not isinstance(meta[key], str) or meta[key] not in names):
+            errors.append(f"{key} 必须引用已声明的输出字段")
+    if meta.get("state_mode", "edge") not in ("edge", "level"):
+        errors.append("state_mode 必须为 edge 或 level")
+    if meta.get("semantic") == "state" and not meta.get("state_key"):
+        errors.append("state 触发器必须声明 state_key")
+    if "state_untracked" in meta and not isinstance(meta["state_untracked"], list):
+        errors.append("state_untracked 必须为数组")
+    hysteresis = meta.get("state_hysteresis")
+    if hysteresis is not None:
+        parameters = {item.get("name") for item in meta.get("params", []) if isinstance(item, dict)}
+        allowed = {"value", "threshold_param", "direction_param", "margin", "threshold", "direction", "active_value", "when", "guard"}
+        if not isinstance(hysteresis, dict) or set(hysteresis) - allowed or not {"value", "margin"}.issubset(hysteresis):
+            errors.append("state_hysteresis 必须声明 value 和 margin")
+        else:
+            if not isinstance(hysteresis["value"], str) or hysteresis["value"] not in names:
+                errors.append("state_hysteresis.value 必须引用已声明的输出字段")
+            for key in ("threshold", "direction"):
+                if (key in hysteresis) == (key + "_param" in hysteresis):
+                    errors.append(f"state_hysteresis 必须声明 {key} 或 {key}_param 中的一项")
+                if key + "_param" in hysteresis and (not isinstance(hysteresis[key + "_param"], str) or hysteresis[key + "_param"] not in parameters):
+                    errors.append(f"state_hysteresis.{key}_param 必须引用已声明的参数")
+            margin = hysteresis["margin"]
+            if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= 100:
+                errors.append("state_hysteresis.margin 必须为 0 到 100 之间的数字")
+            if "threshold" in hysteresis and (isinstance(hysteresis["threshold"], bool) or not isinstance(hysteresis["threshold"], (float, int))):
+                errors.append("state_hysteresis.threshold 必须为数字")
+            if "direction" in hysteresis and hysteresis["direction"] not in ("above", "below"):
+                errors.append("state_hysteresis.direction 必须为 above 或 below")
+            for key, available in (("when", parameters), ("guard", names)):
+                if key in hysteresis and (not isinstance(hysteresis[key], dict) or any(name not in available for name in hysteresis[key])):
+                    errors.append(f"state_hysteresis.{key} 必须引用已声明的字段")
+    state_filter = meta.get("state_filter", {})
+    if not isinstance(state_filter, dict) or set(state_filter) - {"param", "cases", "default"}:
+        errors.append("state_filter 必须是包含 param、cases、default 的对象")
+    else:
+        cases = state_filter.get("cases", {})
+        if not isinstance(cases, dict):
+            errors.append("state_filter.cases 必须为对象")
+        else:
+            parameters = {item.get("name") for item in meta.get("params", []) if isinstance(item, dict)}
+            if "param" in state_filter and (not isinstance(state_filter["param"], str) or state_filter["param"] not in parameters):
+                errors.append("state_filter.param 必须引用已声明的参数")
+            for conditions in [*cases.values(), state_filter.get("default", {})]:
+                if not isinstance(conditions, dict) or any(key not in names for key in conditions):
+                    errors.append("state_filter 条件必须引用已声明的输出字段")
+                    continue
+                for expected in conditions.values():
+                    if isinstance(expected, dict) and (set(expected) != {"config"} or not isinstance(expected["config"], str) or expected["config"] not in parameters):
+                        errors.append("state_filter.config 必须引用已声明的参数")
+
+
+def _validate_permissions(meta, errors):
     if "permissions" in meta:
         perms = meta["permissions"]
         if not isinstance(perms, list):
@@ -638,15 +643,18 @@ def validate_plugin_meta(
                     )
 
     if "origin" in meta:
-        if meta["origin"] not in _ALLOWED_ORIGINS:
-            errors.append("origin invalid: " + meta["origin"])
+        if not isinstance(meta["origin"], str) or meta["origin"] not in _ALLOWED_ORIGINS:
+            errors.append(f"origin invalid: {meta['origin']}")
 
     if "execution_mode" in meta:
-        if meta.get("execution_mode") not in _ALLOWED_EXECUTION_MODES:
+        if not isinstance(meta.get("execution_mode"), str) or meta.get("execution_mode") not in _ALLOWED_EXECUTION_MODES:
             errors.append(
                 "execution_mode 必须是 in-process 或 isolated，实际: "
                 f"{meta.get('execution_mode')!r}"
             )
+
+
+def _validate_security(meta, plugin_type, errors):
     if "security" in meta:
         security = meta["security"]
         if not isinstance(security, dict) or not security:
@@ -656,7 +664,7 @@ def validate_plugin_meta(
                 if key not in _ACTION_SECURITY_FIELDS:
                     errors.append(f"security 包含未知字段: {key!r}")
             approval = security.get("rule_approval")
-            if approval is not None and approval not in _RULE_APPROVAL_MODES:
+            if approval is not None and (not isinstance(approval, str) or approval not in _RULE_APPROVAL_MODES):
                 errors.append("security.rule_approval 目前仅支持 admin_key")
             literal_params = security.get("literal_only_params")
             if literal_params is not None:
@@ -722,12 +730,16 @@ def validate_plugin_meta(
                         "security.admin_executables 需要 permissions 包含 admin"
                     )
 
+
+def _validate_admin_permissions(meta, errors):
     if "admin" in _declared_permissions(meta):
         if not admin_executables(meta):
             errors.append("admin 权限插件必须声明 security.admin_executables")
         if meta.get("execution_mode") == "isolated":
             errors.append("isolated 动作暂不支持 admin 权限")
 
+
+def _validate_engines(meta, errors):
     if "engines" in meta:
         engines = meta["engines"]
         if not isinstance(engines, dict):
@@ -743,36 +755,52 @@ def validate_plugin_meta(
             ):
                 errors.append("engines.notmyfault_api 必须是正整数")
 
+
+def _validate_platforms(meta, errors):
     if "platforms" in meta:
         platforms = meta["platforms"]
         if not isinstance(platforms, list) or not platforms:
             errors.append("字段 'platforms' 必须是非空数组")
         else:
             for platform in platforms:
-                if platform not in _ALLOWED_PLATFORMS:
+                if not isinstance(platform, str) or platform not in _ALLOWED_PLATFORMS:
                     errors.append(
                         f"platforms 包含无效平台: {platform!r}"
                         f"（允许: {', '.join(sorted(_ALLOWED_PLATFORMS))}）"
                     )
 
-    if "requires_capabilities" in meta:
+
+def _validate_capabilities(meta, errors):
+    declared_capabilities = {}
+    for field in ("requires_capabilities", "optional_capabilities"):
+        if field not in meta:
+            continue
         from notmyfault.platform.capabilities import CAPABILITY_IDS
 
-        required = meta["requires_capabilities"]
-        if not isinstance(required, list) or not required:
-            errors.append("字段 'requires_capabilities' 必须是非空数组")
-        else:
-            for capability in required:
-                if not isinstance(capability, str):
-                    errors.append(
-                        f"requires_capabilities 中的值必须是字符串，实际: {type(capability).__name__}"
-                    )
-                elif capability not in CAPABILITY_IDS:
-                    errors.append(
-                        f"未知能力 id: {capability!r}"
-                        f"（允许: {', '.join(sorted(CAPABILITY_IDS))}）"
-                    )
+        values = meta[field]
+        if not isinstance(values, list) or not values:
+            errors.append(f"字段 '{field}' 必须是非空数组")
+            continue
+        seen = set()
+        for capability in values:
+            if not isinstance(capability, str) or not capability.strip():
+                errors.append(f"{field} 中的值必须是非空字符串")
+                continue
+            if capability in seen:
+                errors.append(f"{field} 包含重复能力 id: {capability!r}")
+            seen.add(capability)
+            if capability not in CAPABILITY_IDS:
+                errors.append(
+                    f"未知能力 id: {capability!r}"
+                    f"（允许: {', '.join(sorted(CAPABILITY_IDS))}）"
+                )
+        declared_capabilities[field] = seen
+    overlap = declared_capabilities.get("requires_capabilities", set()) & declared_capabilities.get("optional_capabilities", set())
+    if overlap:
+        errors.append(f"requires_capabilities 与 optional_capabilities 不能重复: {', '.join(sorted(overlap))}")
 
+
+def _validate_entrypoints(meta, errors):
     if "entrypoints" in meta:
         entrypoints = meta["entrypoints"]
         if not isinstance(entrypoints, dict) or not entrypoints:
@@ -800,6 +828,8 @@ def validate_plugin_meta(
             if isinstance(platforms, list) and set(entrypoints) != set(platforms):
                 errors.append("platforms 与 entrypoints 的平台集合必须一致")
 
+
+def _validate_action_contract(meta, plugin_type, errors):
     if plugin_type in ("action", "actions") and meta.get("execution_api") != "context-v1":
         errors.append("action 插件必须声明 execution_api=context-v1")
     if "cancellation_api" in meta:
@@ -809,12 +839,21 @@ def validate_plugin_meta(
             errors.append("cancellation_api=runtime-v1 需要 execution_api=context-v1")
         if meta.get("execution_mode") == "isolated":
             errors.append("isolated 动作暂不支持 cancellation_api")
+
+
+def _validate_build(meta, errors):
     if "build" in meta:
         errors.extend(_validate_build_field(meta["build"]))
+
+
+def _validate_contributes(meta, errors):
     if "contributes" in meta:
         errors.extend(
             _validate_contributes_field(meta["contributes"], meta.get("params", []))
         )
+
+
+def _validate_outputs(meta, errors):
     if "outputs" in meta:
         outputs = meta["outputs"]
         if not isinstance(outputs, list):
@@ -839,7 +878,8 @@ def validate_plugin_meta(
                         errors.append(f"outputs[{i}].{flag} 必须为布尔值")
                 if (
                     "summary" in output
-                    and output["summary"] not in _ALLOWED_SUMMARY_POLICIES
+                    and (not isinstance(output["summary"], str)
+                         or output["summary"] not in _ALLOWED_SUMMARY_POLICIES)
                 ):
                     errors.append(
                         f"outputs[{i}].summary 无效: {output['summary']!r}"
@@ -856,6 +896,8 @@ def validate_plugin_meta(
                     errors.append(f"outputs 包含重复名称: {output_name}")
                 output_names.add(output_name)
 
+
+def _validate_params(meta, errors):
     if "params" in meta:
         params = meta["params"]
         if not isinstance(params, list):
@@ -878,7 +920,7 @@ def validate_plugin_meta(
                 ):
                     errors.append(f"params[{i}].name 不是安全字段名")
                 ptype = param.get("type", "")
-                if ptype and ptype not in _ALLOWED_PARAM_TYPES:
+                if ptype and (not isinstance(ptype, str) or ptype not in _ALLOWED_PARAM_TYPES):
                     errors.append(
                         f"params[{i}].type 无效: '{ptype}'"
                         f"（允许: {', '.join(sorted(_ALLOWED_PARAM_TYPES))}）"
@@ -896,7 +938,8 @@ def validate_plugin_meta(
                         errors.append(f"params[{i}].{flag} 必须为布尔值")
                 if (
                     "summary" in param
-                    and param["summary"] not in _ALLOWED_SUMMARY_POLICIES
+                    and (not isinstance(param["summary"], str)
+                         or param["summary"] not in _ALLOWED_SUMMARY_POLICIES)
                 ):
                     errors.append(f"params[{i}].summary 无效: {param['summary']!r}")
                 if ptype == "select":
@@ -913,9 +956,13 @@ def validate_plugin_meta(
                                 continue
                             errors.append(f"params[{i}] options 元素必须是字符串或含 value 字符串的对象")
 
+
+def _validate_idempotent(meta, errors):
     if "idempotent" in meta and not isinstance(meta["idempotent"], bool):
         errors.append("字段 'idempotent' 必须是布尔值")
 
+
+def _validate_unknown_meta_fields(meta, plugin_type, errors):
     is_trigger = plugin_type in ("trigger", "triggers")
     allowed_fields = (
         _REQUIRED_META_FIELDS | _TRIGGER_OPTIONAL_FIELDS
@@ -926,6 +973,35 @@ def validate_plugin_meta(
         if key not in allowed_fields:
             errors.append(f"包含未知字段: '{key}'")
 
+
+def validate_plugin_meta(
+    meta: Dict[str, Any], plugin_type: str
+) -> Tuple[bool, List[str]]:
+    if plugin_type not in ("trigger", "action", "triggers", "actions"):
+        return False, [f"未知插件类型: '{plugin_type}'（应为 trigger 或 action）"]
+
+    errors: List[str] = []
+
+    if not isinstance(meta, dict):
+        return False, ["插件元数据不是有效的 JSON 对象"]
+
+    _validate_meta_identity(meta, plugin_type, errors)
+    if plugin_type in ("trigger", "triggers"):
+        _validate_trigger_fields(meta, errors)
+    _validate_permissions(meta, errors)
+    _validate_security(meta, plugin_type, errors)
+    _validate_admin_permissions(meta, errors)
+    _validate_engines(meta, errors)
+    _validate_platforms(meta, errors)
+    _validate_capabilities(meta, errors)
+    _validate_entrypoints(meta, errors)
+    _validate_action_contract(meta, plugin_type, errors)
+    _validate_build(meta, errors)
+    _validate_contributes(meta, errors)
+    _validate_outputs(meta, errors)
+    _validate_params(meta, errors)
+    _validate_idempotent(meta, errors)
+    _validate_unknown_meta_fields(meta, plugin_type, errors)
     return len(errors) == 0, errors
 
 
@@ -985,7 +1061,7 @@ def scan_plugins(
         result[meta["id"]] = {
             **meta,
             "platform_compatible": is_plugin_platform_compatible(meta),
-            "current_platform": current_platform_name(),
-            "selected_entrypoint": (meta.get("entrypoints") or {}).get(current_platform_name()),
+            "current_platform": notmyfault.platform.current(),
+            "selected_entrypoint": (meta.get("entrypoints") or {}).get(notmyfault.platform.current()),
         }
     return result

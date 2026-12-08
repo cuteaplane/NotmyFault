@@ -1,10 +1,10 @@
 # API 后端结构
 
-`NOTMYFAULT.pyw` 创建桌面后台使用的路径、存储、运行控制和 API。代码依赖
+`engine.py` 创建桌面后台使用的路径、存储、运行控制和 API。代码依赖
 按下面的方向调用：
 
 ```text
-NOTMYFAULT.pyw
+engine.py
   -> host/api_server.py
   -> host/api/application.py
   -> host/api/routes_*.py
@@ -43,7 +43,7 @@ NOTMYFAULT.pyw
 
 `SignedConfigStore` 负责读取、验签、备份和写回配置与规则。规则身份由
 `core/rule_model.py` 处理；脱敏安全摘要由 `SettingsService` 生成。
-`NOTMYFAULT.pyw` 只创建一个实例。`EngineRunner` 把它交给 `create_engine()`；
+`engine.py` 只创建一个实例。`EngineRunner` 把它交给 `create_engine()`；
 `AutomationEngine` 和 `RulesHotReloader` 保留这个实例；API 服务也使用它。
 配置和规则文件使用 `_signature` 字段和 `.config_secret` 中的
 HMAC-SHA256 密钥。
@@ -58,7 +58,8 @@ HMAC-SHA256 密钥。
 6. 引擎启动后通过 `publish_event()` 把状态和运行事件交给 `EventBroker`。
 7. Uvicorn 使用已经独占的监听 socket 提供 HTTP 服务。
 
-`ApiTokenStore` 创建和修复 token 文件。除 `OPTIONS` 外，所有 `/api/` 请求都要带
+`ApiTokenStore` 在引擎每次启动时生成新 token 并覆盖 token 文件，正常退出时删除该文件。
+除 `OPTIONS` 外，所有 `/api/` 请求都要带
 `Authorization: Bearer <token>`。令牌缺失或不匹配时返回 403。认证通过的请求每秒最多检查一次 token 文件，
 文件检查和修复在线程中执行。
 

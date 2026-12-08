@@ -5,13 +5,12 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from decimal import Decimal
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from notmyfault.core.bindings import (
     BindingResolutionError,
-    BindingSkip,
     contains_dynamic_value,
     references_available,
     resolve_value,
@@ -22,17 +21,24 @@ from notmyfault.core.data_types import DataTypeError, normalize_fields
 from notmyfault.core.variables import assign_variable
 from notmyfault.core.diagnostics import Diagnostics
 from notmyfault.core.clock import SystemClock
-from notmyfault.core.predicates import evaluate_predicate, event_occurrences, values_equal
-from notmyfault.core.logging import engine_error
+from notmyfault.core.manual_run import check_step_results
+from notmyfault.core.logging import engine_error, engine_warn
 from notmyfault.core.run_manager import RunOutcome, RunSuspension
-from notmyfault.core.workflow_graph import graph_index, graph_successors, find_graph_scope, evaluate_group_branches, entry_event_group
+from notmyfault.core.graph_executor import GraphExecutor
+from notmyfault.core.graph_runtime import (
+    current_group_path,
+    graph_state,
+    graph_state_of,
+    release_graph_state,
+)
+from notmyfault.core.workflow_graph import graph_index, find_graph_scope
 from notmyfault.core.run_summary import summarize_fields
 from notmyfault.core.workflow import (
     ActionCancellation,
     ActionCancelled,
     invoke_action,
 )
-from notmyfault.values import allow_secrets, action_values, contains_secret, hold_value, plain_value, secret_value
+from notmyfault.values import allow_secrets, action_values, contains_secret, hold_value
 from notmyfault.core.run_context import RunState, referenced_context
 from notmyfault.security.errors import AdminExecutionBlocked
 from notmyfault.security.plugin_schema import literal_only_params
@@ -42,61 +48,25 @@ MappingProvider = Callable[[], Dict[str, Any]]
 ActionResolver = Callable[[str], Optional[Callable[..., Any]]]
 ShutdownProvider = Callable[[], "threading.Event | None"]
 EventSink = Callable[[str, Dict[str, Any]], None]
-_MISSING = object()
+
+
 def _run_id(context: Dict[str, Any]) -> str:
     return str(context.get("run", {}).get("id", ""))
 
 
-def _assertion_value(context: Dict[str, Any], assertion: Dict[str, Any]) -> Any:
-    step = context.get("steps", {}).get(assertion.get("step_id"))
-    if not isinstance(step, dict) or step.get("status") != "ok":
-        return _MISSING
-    current = step.get("result", _MISSING)
-    for segment in assertion.get("path", []):
-        current = secret_value(current)
-        if isinstance(current, list) and isinstance(segment, int) and not isinstance(segment, bool) and 0 <= segment < len(current):
-            current = current[segment]
-            continue
-        if not isinstance(current, dict) or segment not in current:
-            return _MISSING
-        current = current[segment]
-    return current
-
-
-def _assertion_matches(actual: Any, operator: str, expected: Any) -> bool:
-    if operator == "exists":
-        return actual is not _MISSING
-    if actual is _MISSING:
-        return False
-    actual, expected = plain_value(actual), plain_value(expected)
-    if operator == "equals":
-        return values_equal(actual, expected)
-    if operator == "contains":
-        if isinstance(actual, str) and isinstance(expected, str):
-            return expected in actual
-        if isinstance(actual, list):
-            return any(values_equal(item, expected) for item in actual)
-        if isinstance(actual, dict):
-            if isinstance(expected, dict):
-                return all(key in actual and values_equal(actual[key], value) for key, value in expected.items())
-            return isinstance(expected, str) and expected in actual
-        return False
-    if operator in {"gt", "gte", "lt", "lte"}:
-        if isinstance(actual, bool) or isinstance(expected, bool):
-            return False
-        if not isinstance(actual, (int, float, Decimal)) or not isinstance(expected, (int, float, Decimal)):
-            return False
-        return {
-            "gt": actual > expected,
-            "gte": actual >= expected,
-            "lt": actual < expected,
-            "lte": actual <= expected,
-        }[operator]
-    return False
+def _safe_summary(value: Any, definitions: Any) -> List[Dict[str, Any]]:
+    """生成运行摘要；摘要只用于展示，生成失败不能影响动作结果"""
+    try:
+        return summarize_fields(value, definitions)
+    except Exception as error:
+        engine_warn(f"run_summary_failed: {type(error).__name__}")
+        return []
 
 
 class ActionPreparationError(ValueError):
-    pass
+    def __init__(self, message, *, reported=False):
+        super().__init__(message)
+        self.reported = reported
 
 
 @dataclass
@@ -137,11 +107,10 @@ class WorkflowExecutor:
         self._shutdown_event = shutdown_event
         self._on_event = on_event
         self._clock = clock or SystemClock()
-        self._status_lookup = status_lookup
+        self._graph = GraphExecutor(self._clock, on_event, status_lookup, self._execute_node)
 
         self._active_actions = 0
-        self.action_lock = threading.Lock()
-        self.action_done = threading.Condition(self.action_lock)
+        self._actions_done = threading.Condition(threading.Lock())
 
     @staticmethod
     def _plugins_for(context):
@@ -180,32 +149,28 @@ class WorkflowExecutor:
 
     @property
     def active_actions(self) -> int:
-        with self.action_lock:
+        with self._actions_done:
             return self._active_actions
 
     def execute_workflow(
-        self, workflow_key: str, rule: Dict[str, Any], rule_name: str, context: Dict[str, Any],
-    ) -> RunOutcome:
+        self, workflow_key: str, rule: Dict[str, Any], rule_name: str, context: MutableMapping[str, Any],
+    ) -> RunOutcome | RunSuspension:
         if isinstance(context, RunState):
             context.prepare()
         if context.get("_preparation_error"):
-            if '_entry_evaluated_nodes' in context:
-                entry = graph_index(rule['workflow']).get(context.get('_entry_root'))
+            state = graph_state_of(context)
+            if state is not None and state.entry_root is not None and state.entry_evaluated is not None:
+                entry = graph_index(rule['workflow']).get(state.entry_root)
                 if entry is not None:
                     scope = find_graph_scope(rule['workflow'], entry['binding_id'])
-                    context['_group_path'] = list(scope['group_path'])
-                    self._group_event('run.group.entered', entry, rule_name, context)
+                    state.group_path = list(scope['group_path'])
+                    self._graph.group_event('run.group.entered', entry, rule_name, context)
                     context['steps'][entry['binding_id']] = {'type': 'event_group', 'status': 'failed', 'result': None, 'error': context['_preparation_error']['message']}
-                    self._group_event('run.group.failed', entry, rule_name, context, evaluated_branches=context.get('_entry_evaluated_nodes', {}).get(entry['binding_id'], []), error=context['_preparation_error'])
+                    self._graph.group_event('run.group.failed', entry, rule_name, context, evaluated_branches=state.entry_evaluated.get(entry['binding_id'], []), error=context['_preparation_error'])
             return RunOutcome("failed", {"failure_kind": "binding"}, context["_preparation_error"])
         run_cancel_event = self._ensure_run_cancel_event(context)
         if run_cancel_event.is_set():
-            callback = context.pop("_cancel_graph", None)
-            if callback is not None:
-                callback()
-            execution = context.pop("_graph_execution", None)
-            if execution is not None:
-                execution.close()
+            release_graph_state(context, cancelled=True)
             return RunOutcome("cancelled")
         if not context.get("_variables_initialized"):
             try:
@@ -214,8 +179,8 @@ class WorkflowExecutor:
                 return RunOutcome("failed", {"failure_kind": "binding"}, error.as_dict())
         manual_test = context.get("manual_test")
         if isinstance(rule.get("workflow"), dict):
-            execution = context.get("_graph_execution")
-            if execution is None:
+            state = graph_state(context)
+            if state.execution is None:
                 graph = rule["workflow"]
                 start_id = manual_test.get("start_step_id") if isinstance(manual_test, dict) else None
                 end_id = manual_test.get("end_step_id") if isinstance(manual_test, dict) else None
@@ -224,18 +189,20 @@ class WorkflowExecutor:
                     if found is None:
                         return RunOutcome("failed", error={"code": "unknown_source", "message": "测试入口节点不存在"})
                     graph = found["graph"]
-                    context["_group_path"] = list(found["group_path"])
-                execution = self._execute_graph(graph, rule_name, context, start_id=start_id, end_id=end_id)
-                context["_graph_execution"] = execution
-                context["_cancel_graph"] = lambda: self._cancel_graph_groups(rule_name, context)
+                    state.group_path = list(found["group_path"])
+                execution = self._graph.execute(graph, rule_name, context, run_cancel_event, start_id=start_id, end_id=end_id)
+                state.execution = execution
+                state.cancel_callback = lambda: self._graph.cancel_groups(rule_name, context)
+            else:
+                execution = state.execution
             try:
                 waiter = next(execution)
                 return RunSuspension(waiter)
             except StopIteration as result:
                 succeeded = result.value
-                context.pop("_graph_execution", None)
+                state.execution = None
             except (ValueError, TypeError, BindingResolutionError) as error:
-                context.pop("_graph_execution", None)
+                state.execution = None
                 return RunOutcome("failed", error={"code": getattr(error, "code", "workflow_failed"), "message": str(error)})
         else:
             return RunOutcome("failed", error={"code": "unsupported_rule", "message": "规则必须提供 workflow 图"})
@@ -246,201 +213,24 @@ class WorkflowExecutor:
         succeeded = succeeded and not assertion_failed
         if run_cancel_event.is_set():
             return RunOutcome("cancelled", {"failure_kind": "cancelled"})
-        timed_out = not succeeded and any(step.get("status") == "timed_out" for step in context.get("steps", {}).values())
-        status = "recovered" if succeeded and context.get("_recovered_stop") else "succeeded" if succeeded else "timed_out" if timed_out else "failed"
-        error = None if succeeded else {"code": "assertion_failed" if assertion_failed else "action_timeout" if timed_out else "action_failed", "message": "检查结果不符合预期" if assertion_failed else "动作执行超时" if timed_out else "动作执行失败"}
+        timed_out = any(step.get("status") == "timed_out" for step in context.get("steps", {}).values())
+        recovered = succeeded and state.recovered_stop
+        status = "recovered" if recovered else "timed_out" if timed_out else "succeeded" if succeeded else "failed"
+        error = None if (succeeded and not timed_out) or recovered else {"code": "assertion_failed" if assertion_failed else "action_timeout" if timed_out else "action_failed", "message": "检查结果不符合预期" if assertion_failed else "动作执行超时" if timed_out else "动作执行失败"}
         return RunOutcome(status, {
             "assertions_passed": assertions["passed"] if assertions else 0,
             "assertions_total": assertions["total"] if assertions else 0,
             "failure_kind": "assertion" if assertion_failed else "",
         }, error)
 
-    def _cancel_graph_groups(self, rule_name, context):
-        for node, started, path in reversed(list(context.get("_open_groups", []))):
-            context["steps"][node["binding_id"]] = {"type": node["type"], "status": "cancelled", "result": None, "error": "运行已取消"}
-            self._group_event("run.group.failed", node, rule_name, context, status="cancelled", group_path=path,
-                error={"code": "action_cancelled", "message": "运行已取消"}, duration_ms=round((self._clock.monotonic() - started) * 1000))
-        context['_group_path'] = []
-
-    def _group_event(self, kind, node, rule_name, context, **data):
-        opened = context.setdefault("_open_groups", [])
-        if kind == "run.group.entered":
-            opened.append((node, self._clock.monotonic(), list(context.get("_group_path", []))))
-        elif kind in ("run.group.completed", "run.group.failed", "run.group.skipped"):
-            opened[:] = [item for item in opened if item[0]["binding_id"] != node["binding_id"]]
-        payload = {"step_id": node["binding_id"], "action_type": node["type"],
-            "rule_name": rule_name, "rule_id": context.get("rule", {}).get("id", ""),
-            "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])), **data}
-        self._on_event(kind, payload)
-        step_kind = {"run.group.entered": "run.step.started", "run.group.waiting": "run.step.waiting",
-            "run.group.awakened": "run.step.resumed", "run.group.completed": "run.step.succeeded",
-            "run.group.skipped": "run.step.skipped",
-            "run.group.failed": "run.step.timed_out" if data.get("status") == "timed_out" else "run.step.cancelled" if data.get("status") == "cancelled" else "run.step.failed"}.get(kind)
-        if step_kind is not None:
-            self._on_event(step_kind, payload)
-
-    def _select_group_branch(self, node, context, program):
-        choices = context.get('_entry_choices', {})
-        identity = node['binding_id']
-        if identity in choices:
-            context['_group_evaluated_branches'] = context.get('_entry_evaluated_nodes', {}).get(identity, [])
-            return choices[identity]
-        observation = context.get('_event_observation')
-        occurred = observation.apply_snapshot(context) if observation is not None else event_occurrences(context)
-        statuses = {}
-        def lookup(identity):
-            if self._status_lookup is None:
-                raise ValueError('当前执行环境不提供自动化运行状态')
-            if identity not in statuses:
-                statuses[identity] = self._status_lookup(identity)
-            return statuses[identity]
-        evaluated = context['_group_evaluated_branches'] = []
-        if node['type'] == 'trigger':
-            return 'event' if program.evaluate(identity, context, status_lookup=lookup, occurred=occurred, records=evaluated) else None
-        return evaluate_group_branches(node, context, evaluated, program=program, status_lookup=lookup, occurred=occurred)
-
-    def _execute_graph(self, graph, rule_name, context, *, start_id=None, end_id=None):
-        from notmyfault.core.canvas_workflow import CanvasProgram
-        compiled = context.get('_compiled_rule')
-        program = compiled.matcher_spec.graph if compiled is not None else CanvasProgram({'workflow': graph})
-        roots = program.roots()
-        current = start_id or context.get('_entry_root') or (roots[0] if roots else None)
-        cancel = self._ensure_run_cancel_event(context)
-        while current is not None:
-            if cancel.is_set():
-                return False
-            observation = context.get('_event_observation')
-            if observation is not None:
-                observation.apply_snapshot(context)
-            node = program.nodes[current]
-            context['_group_path'] = list(program.paths[current])
-            kind, port = node['type'], 'next'
-            started = self._clock.monotonic()
-            if kind in ('event_group', 'logic', 'trigger'):
-                self._group_event('run.group.entered', node, rule_name, context)
-                fixed = current in context.get('_entry_choices', {})
-                waiting = node.get('mode') == 'wait' or kind == 'trigger' and not fixed and (
-                    program.scopes[current] is not None or program.predecessors.get(current))
-                if waiting:
-                    if observation is None:
-                        raise ValueError('等待事件组需要当前运行的事件观察')
-                    waiter = observation.wait_for(current, node.get('timeout_seconds'))
-                    if not waiter.ready:
-                        self._group_event('run.group.waiting', node, rule_name, context, reason='等待事件组合成立')
-                        yield waiter
-                    waiter.close()
-                    if cancel.is_set() or waiter.timed_out:
-                        status = 'cancelled' if cancel.is_set() else 'timed_out'
-                        message = '运行已取消' if cancel.is_set() else '等待事件超时'
-                        context['steps'][current] = {'type': kind, 'status': status, 'result': None, 'error': message}
-                        self._group_event('run.group.failed', node, rule_name, context, status=status,
-                            error={'code': 'action_cancelled' if cancel.is_set() else 'event_wait_timeout', 'message': message})
-                        return False
-                    self._group_event('run.group.awakened', node, rule_name, context)
-                try:
-                    port = self._select_group_branch(node, context, program)
-                except (ValueError, TypeError, BindingResolutionError) as error:
-                    context['steps'][current] = {'type': kind, 'status': 'failed', 'result': None, 'error': str(error)}
-                    self._group_event('run.group.failed', node, rule_name, context,
-                        evaluated_branches=context.get('_group_evaluated_branches', []),
-                        error={'code': getattr(error, 'code', 'condition_evaluation_failed'), 'message': str(error)})
-                    return False
-                result = {'branch': port} if node.get('group_type') == 'if' else {'matched': port is not None}
-                context['steps'][current] = {'type': kind, 'status': 'ok', 'result': result, 'error': None}
-                evaluated = context.get('_group_evaluated_branches', [])
-                self._group_event('run.group.selected', node, rule_name, context, branch=port, result=result, evaluated_branches=evaluated)
-                self._group_event('run.group.completed', node, rule_name, context, branch=port, status='ok', result=result,
-                    evaluated_branches=evaluated, duration_ms=round((self._clock.monotonic() - started) * 1000))
-            elif kind == 'action_group':
-                self._group_event('run.group.entered', node, rule_name, context)
-                entry = program.successors.get((current, 'entry'))
-                ok = True if entry is None else (yield from self._execute_graph(graph, rule_name, context, start_id=entry))
-                context['_group_path'] = list(program.paths[current])
-                message = None if ok else '组内动作失败'
-                recovered = bool(context.get('_recovered_stop'))
-                try:
-                    result = {name: resolve_value(expression, context, location=f'{current}.exports.{name}')
-                        for name, expression in node.get('exports', {}).items()} if ok and not recovered else None
-                except BindingSkip as error:
-                    context['steps'][current] = {'type': kind, 'status': 'skipped', 'result': None, 'error': None}
-                    self._group_event('run.group.skipped', node, rule_name, context, status='skipped', reason=str(error))
-                    current = program.successors.get((current, 'next'))
-                    continue
-                except (BindingResolutionError, ValueError, TypeError) as error:
-                    result, ok, message = None, False, str(error)
-                status = 'recovered' if recovered and ok else 'ok' if ok else 'cancelled' if cancel.is_set() else 'failed'
-                context['steps'][current] = {'type': kind, 'status': status, 'result': hold_value(result), 'error': message}
-                self._group_event('run.group.completed' if ok else 'run.group.failed', node, rule_name, context,
-                    result=result, status=status, error=None if ok else {'code': 'action_execution_failed', 'message': message},
-                    duration_ms=round((self._clock.monotonic() - started) * 1000))
-                if recovered:
-                    return ok
-                if not ok and (context.get('_in_recovery') or node.get('on_error', 'stop') != 'continue'):
-                    return False
-            elif kind == 'end':
-                return True
-            elif kind != 'merge':
-                ok = self._execute_node(node, rule_name, context)
-                if not ok:
-                    step_status = context['steps'][current]['status']
-                    if cancel.is_set() or step_status in ('cancelled', 'timed_out') or context.get('_in_recovery'):
-                        return False
-                    handler = program.successors.get((current, 'failure'))
-                    if handler is not None:
-                        self._group_event('run.recovery.entered', node, rule_name, context, recovery_group_id=handler)
-                        context['_in_recovery'] = True
-                        try:
-                            recovered = yield from self._execute_graph(graph, rule_name, context, start_id=handler)
-                        finally:
-                            context.pop('_in_recovery', None)
-                        context['_group_path'] = list(program.paths[current])
-                        self._group_event('run.recovery.completed' if recovered else 'run.recovery.failed', node,
-                            rule_name, context, recovery_group_id=handler)
-                        if not recovered:
-                            return False
-                        if node.get('on_error', 'stop') != 'continue':
-                            context['_recovered_stop'] = True
-                            return True
-                    elif node.get('on_error', 'stop') != 'continue':
-                        return False
-            if current == end_id:
-                break
-            current = program.successors.get((current, port)) if port is not None else None
-        return True
-
     def evaluate_test_assertions(
         self,
         context: Dict[str, Any],
         rule_name: str,
     ) -> Dict[str, Any] | None:
-        manual_test = context.get("manual_test")
-        assertions = manual_test.get("assertions") if isinstance(manual_test, dict) else None
-        if not assertions:
-            return None
-        results = []
-        for assertion in assertions:
-            actual = _assertion_value(context, assertion)
-            operator = assertion.get("operator", "")
-            passed = _assertion_matches(actual, operator, assertion.get("expected"))
-            path = assertion.get("path", [])
-            results.append({
-                "step_id": assertion.get("step_id", ""),
-                "path": path,
-                "operator": operator,
-                "passed": passed,
-                "message": "符合预期" if passed else (
-                    "动作结果或字段不存在" if actual is _MISSING else "动作结果不符合预期"
-                ),
-            })
-        summary = {
-            "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
-            "rule_id": context.get("rule", {}).get("id", ""),
-            "rule_name": rule_name,
-            "passed": sum(1 for result in results if result["passed"]),
-            "total": len(results),
-            "results": results,
-        }
-        self._on_event("run.assertions.completed", summary)
+        summary = check_step_results(context, rule_name)
+        if summary is not None:
+            self._on_event("run.assertions.completed", summary)
         return summary
 
     def _execute_node(self, action, rule_name, context):
@@ -454,7 +244,7 @@ class WorkflowExecutor:
             context['steps'][step_id] = {'type': action['type'], 'status': 'skipped', 'result': None, 'error': None}
             self._on_event('run.step.skipped', {'action_type': action['type'], 'step_id': step_id, 'rule_name': rule_name,
                 'rule_id': context.get('rule', {}).get('id', ''), 'run_id': _run_id(context),
-                'group_path': list(context.get('_group_path', [])), 'reason': reason, 'duration_ms': 0})
+                'group_path': current_group_path(context), 'reason': reason, 'duration_ms': 0})
             return True
         ok, result = self.run_action(action, rule_name, context)
         status = 'ok' if ok else 'timed_out' if isinstance(result, ActionCancelled) and result.reason == 'timeout' else 'cancelled' if isinstance(result, ActionCancelled) else 'failed'
@@ -467,7 +257,7 @@ class WorkflowExecutor:
     def _execute_assignment(self, action, step_id, rule_name, context):
         event = {
             "action_type": "set_variable", "step_id": step_id, "rule_name": rule_name,
-            "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])), "rule_id": context.get("rule", {}).get("id", ""),
+            "run_id": _run_id(context), "group_path": current_group_path(context), "rule_id": context.get("rule", {}).get("id", ""),
             "duration_ms": 0,
         }
         self._on_event("run.step.started", event)
@@ -517,7 +307,7 @@ class WorkflowExecutor:
                 {
                     "action_type": action_type,
                     "rule_id": context.get("rule", {}).get("id", ""),
-                    "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
+                    "run_id": _run_id(context), "group_path": current_group_path(context),
                     "rule_name": rule_name,
                     "step_id": action.get("binding_id") or action_type,
                     "error": {
@@ -534,7 +324,7 @@ class WorkflowExecutor:
                 f"[Engine] [!!] 拦截 {action_type} 动态参数: {rule_name}",
                 file=sys.stderr,
             )
-            raise ActionPreparationError(dynamic_parameter_error)
+            raise ActionPreparationError(dynamic_parameter_error, reported=True)
 
     def _prepare_action(self, action, rule_name, context):
         self._authorize_action_parameters(action, rule_name, context)
@@ -553,7 +343,7 @@ class WorkflowExecutor:
                 {
                     "action_type": action_type,
                     "rule_id": context.get("rule", {}).get("id", ""),
-                    "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
+                    "run_id": _run_id(context), "group_path": current_group_path(context),
                     "rule_name": rule_name,
                     "step_id": action.get("binding_id") or action_type,
                     "error": exc.as_dict(),
@@ -563,7 +353,7 @@ class WorkflowExecutor:
                 f"[Engine] action \"{action_type}\" 数据绑定失败: {exc}",
                 file=sys.stderr,
             )
-            raise ActionPreparationError(str(exc)) from exc
+            raise ActionPreparationError(str(exc), reported=True) from exc
         if not isinstance(params, dict):
             raise ActionPreparationError("action.params 必须是对象")
 
@@ -611,12 +401,12 @@ class WorkflowExecutor:
                 self._on_event("run.step.failed", {
                     "action_type": action_type,
                     "rule_id": context.get("rule", {}).get("id", ""),
-                    "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
+                    "run_id": _run_id(context), "group_path": current_group_path(context),
                     "rule_name": rule_name,
                     "step_id": action.get("binding_id") or action_type,
                     "error": {"code": "invalid_action_params", "message": message},
                 })
-                raise ActionPreparationError(message)
+                raise ActionPreparationError(message, reported=True)
 
         compiled = context.get("_compiled_rule")
         step = compiled.steps.get(action.get("binding_id")) if compiled is not None else None
@@ -629,7 +419,10 @@ class WorkflowExecutor:
     def _invoke_action_once(self, prepared, context, cancellation):
         cancellation.raise_if_cancelled()
         context["runtime"] = {"cancellation": cancellation}
-        action_context = referenced_context(context, prepared.raw_params, sources=prepared.context_sources) if prepared.meta.get("execution_mode") == "isolated" else context
+        action_context = context
+        if prepared.meta.get("execution_mode") == "isolated":
+            action_context = referenced_context(context, prepared.raw_params, sources=prepared.context_sources)
+            action_context["runtime"] = {"cancellation": cancellation}
         result = invoke_action(
             prepared.action_func, prepared.module, prepared.meta, prepared.params, action_context
         )
@@ -644,10 +437,10 @@ class WorkflowExecutor:
         self._on_event("run.step.succeeded", {
             "action_type": prepared.action_type, "params": prepared.params,
             "rule_id": context.get("rule", {}).get("id", ""),
-            "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])), "rule_name": rule_name,
+            "run_id": _run_id(context), "group_path": current_group_path(context), "rule_name": rule_name,
             "step_id": action.get("binding_id") or prepared.action_type,
             "status": "ok", "input_summary": input_summary,
-            "output_summary": summarize_fields(result, prepared.meta.get("outputs")),
+            "output_summary": _safe_summary(result, prepared.meta.get("outputs")),
             "result": result, "attempt": attempt + 1,
             "duration_ms": round((time.perf_counter() - started) * 1000),
         })
@@ -668,7 +461,7 @@ class WorkflowExecutor:
             {
                 "action_type": action_type,
                 "rule_id": context.get("rule", {}).get("id", ""),
-                "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
+                "run_id": _run_id(context), "group_path": current_group_path(context),
                 "rule_name": rule_name,
                 "step_id": action.get("binding_id") or action_type,
                 "error": {"code": "action_timeout" if timed_out else "action_cancelled", "message": str(exc)},
@@ -702,7 +495,7 @@ class WorkflowExecutor:
             {
                 "action_type": action_type,
                 "rule_id": context.get("rule", {}).get("id", ""),
-                "run_id": _run_id(context), "group_path": list(context.get("_group_path", [])),
+                "run_id": _run_id(context), "group_path": current_group_path(context),
                 "rule_name": rule_name,
                 "step_id": action.get("binding_id") or action_type,
                 "error": {
@@ -728,17 +521,28 @@ class WorkflowExecutor:
             print(f"[Engine] 正在关闭，跳过动作: {action.get('type', '?')}")
             return False, "引擎正在关闭"
 
-        self._on_event("run.step.started", {"run_id": _run_id(context), "group_path": list(context.get("_group_path", [])), "rule_id": context.get("rule", {}).get("id", ""), "step_id": action.get("binding_id") or action.get("type"), "action_type": action.get("type"), "rule_name": rule_name})
+        self._on_event("run.step.started", {"run_id": _run_id(context), "group_path": current_group_path(context), "rule_id": context.get("rule", {}).get("id", ""), "step_id": action.get("binding_id") or action.get("type"), "action_type": action.get("type"), "rule_name": rule_name})
         try:
             prepared = self._prepare_action(action, rule_name, context)
         except ActionPreparationError as error:
+            if not error.reported:
+                self._diagnostics.inc_action_fail()
+                self._on_event("run.step.failed", {
+                    "action_type": action.get("type"),
+                    "rule_id": context.get("rule", {}).get("id", ""),
+                    "run_id": _run_id(context),
+                    "group_path": current_group_path(context),
+                    "rule_name": rule_name,
+                    "step_id": action.get("binding_id") or action.get("type"),
+                    "error": {"code": "action_preparation_failed", "message": str(error)},
+                })
             return False, str(error)
         action_type = prepared.action_type
         action_meta = prepared.meta
         raw_params = prepared.raw_params
         params = prepared.params
 
-        with self.action_lock:
+        with self._actions_done:
             # 在锁内再查一次 shutdown，两次检查之间引擎可能已经开始关闭
             shutdown_event = self._shutdown_event()
             if shutdown_event and shutdown_event.is_set():
@@ -746,8 +550,9 @@ class WorkflowExecutor:
             self._active_actions += 1
 
         attempt = 0
+        input_summary = []
         try:
-            input_summary = summarize_fields(params, action_meta.get("params"))
+            input_summary = _safe_summary(params, action_meta.get("params"))
             retries = min(max(int(action.get("retry", 0) or 0), 0), 3)
             delay = min(
                 max(float(action.get("retry_delay_seconds", 0) or 0), 0),
@@ -792,17 +597,12 @@ class WorkflowExecutor:
         except Exception as error:
             return self._record_action_failure(action, rule_name, context, error, input_summary, attempt, started)
         finally:
-            with self.action_done:
+            with self._actions_done:
                 self._active_actions -= 1
-                self.action_done.notify_all()
+                if self._active_actions == 0:
+                    self._actions_done.notify_all()
 
     def wait_active_actions(self, timeout: float = 60.0) -> bool:
         """等待活跃动作排空，返回是否在超时内全部完成"""
-        deadline = time.monotonic() + timeout
-        with self.action_done:
-            while self._active_actions:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self.action_done.wait(timeout=remaining)
-        return True
+        with self._actions_done:
+            return self._actions_done.wait_for(lambda: self._active_actions == 0, timeout)

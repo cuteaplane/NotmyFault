@@ -58,6 +58,97 @@ def test_file_signature_uses_valid_key_when_another_key_is_malformed(tmp_path, m
     assert not signing.verify_file(path)
 
 
+def test_unpinned_key_file_does_not_add_a_trusted_signer(tmp_path, monkeypatch):
+    import runpy
+    from pathlib import Path
+    from notmyfault.security import signing_keys
+
+    attacker = make_key()
+    module = tmp_path / "notmyfault" / "security" / "signing_keys.py"
+    module.parent.mkdir(parents=True)
+    module.write_bytes(Path(signing_keys.__file__).read_bytes())
+    private = tmp_path / ".private"
+    private.mkdir()
+    (private / "signing_public.pem").write_bytes(attacker.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    target = tmp_path / "build.json"
+    target.write_bytes(b'{}')
+    signing.sign_file(target, attacker)
+    isolated = runpy.run_path(str(module))
+    monkeypatch.setattr(signing_keys, "get_public_keys", isolated["get_public_keys"])
+    assert not signing.verify_file(target)
+
+
+def test_deb_local_key_authorizes_user_actions_but_not_build_signatures(tmp_path, monkeypatch, capsys):
+    import build
+    from notmyfault import application_paths
+    from notmyfault.security import signing_keys
+
+    prefix = tmp_path / "app"
+    prefix.mkdir()
+    paths = application_paths.ApplicationPaths(tmp_path / "config", prefix / "notmyfault", prefix)
+    monkeypatch.setattr(application_paths.sys, "platform", "linux")
+    monkeypatch.setattr(application_paths, "DEB_APP_ROOT", prefix.resolve())
+    monkeypatch.setattr(application_paths.ApplicationPaths, "default", lambda: paths)
+    monkeypatch.setattr(build, "ROOT", prefix)
+    monkeypatch.setenv("NOTMYFAULT_SIGNING_PASSPHRASE", "temporary-password")
+
+    build.cmd_init_keys({"encrypt": True})
+    init_output = capsys.readouterr().out
+    assert "--pin" not in init_output
+    assert str(paths.plugin_public_key_file) in init_output
+    assert not (prefix / ".private").exists()
+    key = signing.load_private_key(paths.plugin_private_key_file, password="temporary-password")
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    assert public == paths.plugin_public_key_file.read_bytes()
+    assert public in signing_keys.get_local_authorization_keys()
+    target = prefix / "build.json"
+    target.write_bytes(b"{}")
+    signing.sign_file(target, key)
+    assert not signing.verify_file(target)
+
+    build.cmd_version({})
+    version_output = capsys.readouterr().out
+    assert f"私钥: OK {paths.plugin_private_key_file}" in version_output
+
+
+def test_build_unlock_removes_password_before_signing(tmp_path, monkeypatch):
+    import build
+
+    key = make_key()
+    path = tmp_path / "key.pem"
+    path.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, BestAvailableEncryption(b"temporary-password")))
+    monkeypatch.setattr(build, "PRIVATE_KEY_FILE", path)
+    monkeypatch.setattr(build, "_collect_plugins", lambda: [])
+    monkeypatch.setenv("NOTMYFAULT_SIGNING_PASSPHRASE", "temporary-password")
+    loaded = build.cmd_sign({})
+    assert loaded.public_key() == key.public_key()
+    assert "NOTMYFAULT_SIGNING_PASSPHRASE" not in os.environ
+
+
+def test_init_keys_pins_user_public_key_only_with_pin_flag(tmp_path, monkeypatch):
+    import build
+    from pathlib import Path
+    from notmyfault.security import signing_keys
+
+    signing_module = tmp_path / "signing_keys.py"
+    original = Path(signing_keys.__file__).read_text(encoding="utf-8")
+    signing_module.write_text(original, encoding="utf-8")
+    private_dir = tmp_path / ".private"
+    monkeypatch.setattr(build, "PRIVATE_DIR", private_dir)
+    monkeypatch.setattr(build, "PRIVATE_KEY_FILE", private_dir / "signing_private_key.pem")
+    monkeypatch.setattr(build, "SIGNING_MODULE", signing_module)
+    monkeypatch.setattr(signing_keys, "USER_PUBLIC_KEY", signing_keys.USER_PUBLIC_KEY)
+
+    build.cmd_init_keys({})
+    assert (private_dir / "signing_public.pem").exists()
+    assert signing_module.read_text(encoding="utf-8") == original
+
+    build.cmd_init_keys({"force": True, "pin": True})
+    expected_pub = (private_dir / "signing_public.pem").read_bytes()
+    assert repr(expected_pub) in signing_module.read_text(encoding="utf-8")
+    assert signing_keys.USER_PUBLIC_KEY == expected_pub
+
+
 class TestPluginFiles:
     def test_empty_dir(self, tmp_path):
         assert signing.plugin_files(tmp_path) == []

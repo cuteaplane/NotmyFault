@@ -11,6 +11,7 @@ from notmyfault.security.signing import (
     key_status,
     load_private_key,
 )
+from notmyfault.security.signing_keys import get_local_authorization_keys
 
 
 class AdminRuleApprovalError(ValueError):
@@ -90,10 +91,8 @@ def verify_admin_key_password(password: str | None, required: List[str]) -> None
     try:
         private_key = load_private_key(PRIVATE_KEY_FILE, password=password)
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-        from notmyfault.security.signing_keys import get_public_keys
-
         public_key = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        trusted = public_key in get_public_keys()
+        trusted = public_key in get_local_authorization_keys()
     except Exception:
         trusted = False
     if not trusted:

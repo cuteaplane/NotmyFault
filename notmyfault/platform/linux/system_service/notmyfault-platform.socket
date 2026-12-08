@@ -1,0 +1,14 @@
+[Unit]
+Description=NotmyFault Platform socket
+
+[Socket]
+ListenSequentialPacket=/run/notmyfault-platform.sock
+Accept=yes
+SocketUser=root
+SocketGroup=notmyfault-platform
+SocketMode=0660
+MaxConnections=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

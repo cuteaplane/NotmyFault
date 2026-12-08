@@ -1,6 +1,6 @@
-# NotMyFault 开发文档（Alpha）
+# NotmyFault 开发文档（Alpha）
 
-这里写当前可以使用和验证的开发接口。尚未实现的规划不放在这里。
+这里是当前可以使用和验证的开发接口。尚未实现的规划不放在这里。
 
 ## 1. 本地启动与验证
 
@@ -18,13 +18,11 @@ cd dashboard
 npm install
 ```
 
-Linux 不需要 `pywin32`，Dashboard 可使用 `pywebview[qt]`。
-推荐统一使用 `pip install -r requirements-dev.txt`，平台专属依赖由环境标记自动选择。
+推荐统一使用 `pip install -r requirements-dev.txt`。
 
 ### 插件平台兼容性
 
-默认的 `action.py` / `trigger.py` 入口视为跨平台。若插件只支持部分系统，
-在清单中声明：
+默认的 `action.py` / `trigger.py` 入口视为跨平台。若插件只支持部分系统，在清单中声明：
 
 ```json
 {
@@ -44,13 +42,12 @@ Linux 不需要 `pywin32`，Dashboard 可使用 `pywebview[qt]`。
 }
 ```
 
-入口必须是插件目录内的相对 `.py` 路径。内置插件和用户插件使用同一套
-平台选择、签名、权限扫描和完整性校验；当前平台没有入口时会在执行代码前跳过。
+入口必须是插件目录内的相对 `.py` 路径。
 
 启动引擎：
 
 ```powershell
-python NOTMYFAULT.pyw
+python engine.py
 ```
 
 开发 Dashboard：
@@ -60,9 +57,7 @@ cd dashboard
 npm run dev
 ```
 
-源码版 `dashboard.pyw` 会比较源码、字体、构建配置和版本源码的修改时间；
-已有 `dist/index.html` 过期时重新运行 `npm run build`，构建失败不继续打开旧页面。
-发行包直接使用随包产物。静态页面禁止缓存，文件名带 hash 的资产允许长期缓存。
+源码版 `dashboard.py` 会比较源码、字体、构建配置和版本源码的修改时间；已有 `dist/index.html` 过期时重新运行 `npm run build`，构建失败不继续打开旧页面。发行包直接使用随包产物。静态页面禁止缓存，文件名带 hash 的资产允许长期缓存。
 
 提交前至少执行：
 
@@ -81,8 +76,7 @@ npm exec vite build -- --emptyOutDir
 | `notmyfault/security/` | 安全：security / sudo / signing / signing_keys / plugins / plugin_loader / plugin_schema |
 | `notmyfault/host/` | 桌面端、托盘、HTTP 装配和 API 路由 |
 | `notmyfault/host/api/` | 六组 HTTP 路由、认证、事件和对应业务对象 |
-| `notmyfault/platform/` | 平台适配：platform_support / linux_support / portal_screenshot |
-| `notmyfault/native/` | 原生调用安全原语（NATIVE_LOCK） |
+| `notmyfault/platform/` | 平台适配：services 门面、`capabilities`、`platform_support`、`linux/`、`windows/` 与 `_native.py`（`NATIVE_LOCK`） |
 | `notmyfault/actions/` | 内置动作插件 |
 | `notmyfault/triggers/` | 内置触发器插件（含 `base.py` 轮询基类） |
 | `dashboard/src/` | Dashboard 的 Vue 前端 |
@@ -185,8 +179,7 @@ npm exec vite build -- --emptyOutDir
 
 ## 4. 写动作插件
 
-新增插件前先查一下现有插件，避免重复造轮子；已有插件覆盖不了的需求
-才值得新建。
+新增插件前先查一下现有插件，避免重复造轮子；已有插件覆盖不了的需求才值得新建。
 
 动作插件目录至少包含：
 
@@ -248,40 +241,23 @@ def run(meta, config, emit_event, shutdown_event):
 
 ### 轮询型触发器用基类
 
-轮询型触发器（clipboard / window_title / hotkey / power_state 等）应继承
-`notmyfault/triggers/base.PollingTrigger`，统一"配置校验 → 原生段自动持锁 →
-间隔轮询 → 退出清理"的骨架。
-详见 `docs/native-safety.md`。
+轮询型触发器（clipboard / window_title / hotkey / power_state 等）应继承 `notmyfault/triggers/base.PollingTrigger`，统一"配置校验 → 原生段自动持锁 → 间隔轮询 → 退出清理"的骨架。详见 `docs/native-safety.md`。
 
 ### event-v2 怎么启动
 
-- **每个不同配置一个实例**：同一触发器有 N 个不同配置时启动 N 个实例，
-  实例 ID 为 `<触发器 id>:<配置指纹的 SHA-256 哈希>`。
-- **相同配置去重**：多条规则使用完全相同的配置（如同一热键、同一监控目录）
-  时只启动一个实例；事件仍按配置指纹匹配所有规则。
-- **配置指纹**：JSON 规范化后比较（整数值 90 与 90.0 视为相同）。事件命中
-  = 实例配置指纹与规则叶子 `params` 指纹相等，payload 不参与命中判断。
-- **无效配置抛异常**：缺失字段、非法枚举值（hotkey 为空、state 取值不在
-  清单内、threshold 非数字等）一律抛 `ValueError`，引擎会标记该触发器崩溃
-  并告警。
-- 触发器必须用 `shutdown_event` 轮询退出，并在退出时清理原生资源
-  （如 power_state 的隐藏窗口）。
+- **每个不同配置一个实例**：同一触发器有 N 个不同配置时启动 N 个实例，实例 ID 为 `<触发器 id>:<配置指纹的 SHA-256 哈希>`。
+- **相同配置去重**：多条规则使用完全相同的配置（如同一热键、同一监控目录）时只启动一个实例；事件仍按配置指纹匹配所有规则。
+- **配置指纹**：JSON 规范化后比较（整数值 90 与 90.0 视为相同）。事件命中 = 实例配置指纹与规则叶子 `params` 指纹相等，payload 不参与命中判断。
+- **无效配置抛异常**：缺失字段、非法枚举值（hotkey 为空、state 取值不在清单内、threshold 非数字等）一律抛 `ValueError`，引擎会标记该触发器崩溃并告警。
+- 触发器必须用 `shutdown_event` 轮询退出，并在退出时清理原生资源（如 power_state 的隐藏窗口）。
 
 ## 5.1 导入与管理员执行
 
-`notmyfault` 包在 strict 模式下拒绝外部代码直接导入，允许真实 pytest 测试调用、
-项目目录内脚本及 `python -m notmyfault` 入口。往 `sys.modules` 放入名为
-`pytest` 的空模块不会获得测试豁免。包入口创建 `ApplicationPaths` 和
-`SignedConfigStore`，再调用 Host 的 `run(store=...)`。
+`notmyfault` 包在 strict 模式下拒绝外部代码直接导入，允许真实 pytest 测试调用、项目目录内脚本及 `python -m notmyfault` 入口。往 `sys.modules` 放入名为 `pytest` 的空模块不会获得测试豁免。包入口创建 `ApplicationPaths` 和 `SignedConfigStore`，再调用 Host 的 `run(store=...)`。
 
-插件通过 `notmyfault.security.sudo.run_as_admin` 请求管理员执行，元数据需要
-声明 `admin` 权限和 `security.admin_executables` 中的可执行文件名。检查发生在
-调用时；`sudo` 模块没有单独的导入守卫。Windows 每次请求都需要通知确认和 UAC，
-Linux 使用 pkexec。源码与运行进程属于当前用户，导入检查和权限扫描不是 Python
-沙箱，也不提供同一用户进程之间的隔离。
+插件通过 `notmyfault.security.sudo.run_as_admin` 请求管理员执行，元数据需要声明 `admin` 权限和 `security.admin_executables` 中的可执行文件名。检查发生在调用时；`sudo` 模块没有单独的导入守卫。Windows 每次请求都需要通知确认和 UAC，Linux 使用 pkexec。源码与运行进程属于当前用户，导入检查和权限扫描不是 Python 沙箱，也不提供同一用户进程之间的隔离。
 
-`nmf.py plugin create trigger` 生成 event-v2 入口，每个实例接收单个 `config`，
-等待 `shutdown_event` 后退出。插件清单可用字符串 `author` 填写作者。
+`nmf.py plugin create trigger` 生成 event-v2 入口，每个实例接收单个 `config`，等待 `shutdown_event` 后退出。插件清单可用字符串 `author` 填写作者。
 
 安装、打包和完整性检查见 [插件 API](plugin-api-v1.md#插件包签名与安装)。
 
@@ -290,20 +266,13 @@ Linux 使用 pkexec。源码与运行进程属于当前用户，导入检查和�
 - 热加载和关闭时要取消已延后的工作流。
 - 测试中模拟触发器崩溃时必须 mock 通知，不能真的向 Windows 通知中心刷错误消息。
 - 改动插件元数据、规则格式或 Dashboard 表单时，同时补测试。
-- 原生调用必须声明 `ctypes argtypes/restype`；跨线程的原生段必须包
-  `notmyfault.native.NATIVE_LOCK`；不可信的 COM/音频等原生代码放
-  子进程隔离。详见 `docs/native-safety.md`。
+- 原生调用必须声明 `ctypes argtypes/restype`；跨线程的原生段必须包 `notmyfault.plugin_api.native_lock()`（内部实现为 `notmyfault.platform._native.NATIVE_LOCK`）；不可信的 COM/音频等原生代码放子进程隔离。详见 `docs/native-safety.md`。
 
 ## 7. API 后端
 
-桌面后台从 `NOTMYFAULT.pyw` 启动。入口先创建 `ApplicationPaths` 和
-`SignedConfigStore`，再把同一个存储实例交给 `EngineRunner`、
-`create_engine()` 和 `create_api_server()`。引擎热重载使用这个实例读取
-`rules.json`。API 不保存配置路径或规则路径的模块全局变量。
+桌面后台从 `engine.py` 启动。入口先创建 `ApplicationPaths` 和 `SignedConfigStore`，再把同一个存储实例交给 `EngineRunner`、`create_engine()` 和 `create_api_server()`。引擎热重载使用这个实例读取 `rules.json`。API 不保存配置路径或规则路径的模块全局变量。
 
-`notmyfault/host/api_server.py` 只装配应用并启动 Uvicorn。端点在六个
-`routes_*.py` 中，HTTP 以外的处理在 `services/` 中。业务对象不导入
-FastAPI 或 Starlette。
+`notmyfault/host/api_server.py` 只装配应用并启动 Uvicorn。端点在六个 `routes_*.py` 中，HTTP 以外的处理在 `services/` 中。业务对象不导入 FastAPI 或 Starlette。
 
 只改 API 后端时，可以先跑：
 
@@ -311,20 +280,11 @@ FastAPI 或 Starlette。
 python -m pytest notmyfault/tests/test_api_server.py notmyfault/tests/test_api_plugins.py notmyfault/tests/test_api_primitives.py notmyfault/tests/test_api_assembly_smoke.py -q
 ```
 
-API 测试使用 `notmyfault/tests/api_support.py` 创建临时
-`ApplicationPaths`、`SignedConfigStore` 和固定 token。`FakeRunner` 提供引擎
-启停和状态；`FakeKeyStore` 保存测试密钥。文件替换失败测试传入 `PluginFileSystem` 的故障实现，预览过期
-测试给 `PendingPreviewStore` 传入固定时钟。测试不修改 `api_server` 或
-`config` 的模块属性。
+API 测试使用 `notmyfault/tests/api_support.py` 创建临时 `ApplicationPaths`、`SignedConfigStore` 和固定 token。`FakeRunner` 提供引擎启停和状态；`FakeKeyStore` 保存测试密钥。文件替换失败测试传入 `PluginFileSystem` 的故障实现，预览过期测试给 `PendingPreviewStore` 传入固定时钟。测试不修改 `api_server` 或 `config` 的模块属性。
 
 ## 数据类型与运行变量
 
-`notmyfault/core/data_types.py` 处理类型和值，`type_registry.py` 从已验证清单建立
-类型快照，`value_codec.py` 统一保存和跨进程编码，`value_conversion.py` 处理
-显式转换。`bindings.py` 解析表达式，`binding_schema.py` 检查来源类型和可用性，
-`variables.py` 初始化常量与变量并执行赋值。
-Dashboard 的 `valueTypes.js` 保留编码值并提供端口标签、编辑和类型提示。
-类型与规则格式见 [data-types.md](data-types.md)。
+`notmyfault/core/data_types.py` 处理类型和值，`type_registry.py` 从已验证清单建立类型快照，`value_codec.py` 统一保存和跨进程编码，`value_conversion.py` 处理显式转换。`bindings.py` 解析表达式，`binding_schema.py` 检查来源类型和可用性，`variables.py` 初始化常量与变量并执行赋值。Dashboard 的 `valueTypes.js` 保留编码值并提供端口标签、编辑和类型提示。类型与规则格式见 [data-types.md](data-types.md)。
 
 ## 8. Windows 安装升级恢复
 

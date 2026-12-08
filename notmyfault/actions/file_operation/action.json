@@ -5,6 +5,10 @@
     "version_code": 2,
     "version": "1.1",
     "package_name": "io.github.notmyfault.file_operation",
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
     "execution_api": "context-v1",
     "idempotent": false,
     "permissions": [

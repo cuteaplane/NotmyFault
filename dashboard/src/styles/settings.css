@@ -33,7 +33,7 @@
 .settings-page .a16-stack>span{padding:6px 12px;border-radius:var(--r-full);background:var(--a16-panel);color:var(--md-on-surface-variant);font:600 12px/18px var(--md-font)}
 .settings-page .a16-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px 18px;color:var(--md-outline);font:400 11px/16px var(--md-font)}
 .settings-page .a16-brand{display:flex;align-items:center;gap:14px;padding:20px;border-bottom:1px solid var(--md-outline-variant)}
-.settings-page .a16-brand-logo{width:52px;height:52px;flex:none;padding:6px;border-radius:var(--r-lg);background:var(--a16-panel);object-fit:contain}
+.settings-page .a16-brand-logo{width:68px;height:42px;flex:none;padding:5px 8px;border-radius:var(--r-md);background:var(--a16-panel);object-fit:contain}
 .settings-page .a16-brand-body{display:flex;flex-direction:column;gap:2px;min-width:0}
 .settings-page .a16-brand-body b{color:var(--md-on-surface);font:600 17px/22px var(--md-font-display)}
 .settings-page .a16-brand-body small{color:var(--md-on-surface-variant);font:400 11px/16px var(--md-font)}
@@ -61,9 +61,16 @@
 .settings-page button.a16-row:hover .settings-chevron{transform:translateX(2px)}
 .settings-subpage{min-width:0}
 .settings-subpage>.a16-card{box-shadow:none}
+.settings-platform-service{margin-bottom:12px}
+.settings-platform-service .a16-row{flex-wrap:wrap}
+.settings-platform-service .a16-row-body{flex-basis:180px}
 .settings-inline-note{margin:10px 2px 0;color:var(--md-on-surface-variant);font:var(--ts-body-s)}
-.settings-page .a16-row-val.settings-state-success{color:var(--md-success)}
-.settings-form-card{padding:20px}
+.settings-page .a16-row-val.settings-state-success{color:var(--md-success);font-weight:500}
+.settings-page .a16-row-val.settings-state-pill{padding:3px 10px;border-radius:var(--r-full);font:var(--ts-label-m)}
+.settings-page .a16-row-val.settings-state-pill.is-running{background:var(--md-success-container);color:var(--md-success)}
+.settings-page .a16-row-val.settings-state-pill.is-paused{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.settings-page .a16-row-val.settings-state-pill.is-offline{background:var(--md-surface-c-high);color:var(--md-on-surface-variant)}
+.settings-form-card{padding:22px 24px}
 .settings-form-card .a16-fields{margin:0}
 .settings-save-bar{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--md-outline-variant);color:var(--md-on-surface-variant);font:var(--ts-body-s)}
 .settings-key-card{padding:24px}
@@ -73,10 +80,11 @@
 .settings-key-status.is-saved{color:var(--md-success)}
 .settings-key-status.is-warning{color:var(--md-warn)}
 .settings-key-status.is-error{color:var(--md-error)}
-.settings-key-input{margin-top:24px}
+.settings-key-desc{margin-top:6px;color:var(--md-on-surface-variant);font:var(--ts-body-s)}
+.settings-key-input{margin-top:20px}
 .settings-key-actions,.settings-plugin-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:24px}
 .settings-about-card{box-shadow:none}
-.settings-capability-report{border-top:1px solid var(--md-outline-variant);border-bottom:1px solid var(--md-outline-variant)}.settings-capability-report>summary{display:flex;min-height:66px;align-items:center;gap:16px;padding:10px 20px;list-style:none;cursor:pointer}.settings-capability-report>summary::-webkit-details-marker{display:none}.settings-capability-report[open]>summary .settings-chevron{transform:rotate(180deg)}.settings-capability-list{border-top:1px solid var(--md-outline-variant);background:color-mix(in srgb,var(--md-surface-c-lowest) 72%,transparent)}.settings-capability-list .a16-row{padding-left:60px}.settings-capability-list .a16-row+.a16-row::before{left:60px}
+.settings-capability-report{border-top:1px solid var(--md-outline-variant);border-bottom:1px solid var(--md-outline-variant)}.settings-capability-report>summary{display:flex;min-height:66px;align-items:center;gap:16px;padding:10px 20px;list-style:none;cursor:pointer}.settings-capability-report>summary::-webkit-details-marker{display:none}.settings-capability-report[open]>summary .settings-chevron{transform:rotate(180deg)}.settings-capability-list{border-top:1px solid var(--md-outline-variant);background:color-mix(in srgb,var(--md-surface-c-low) 55%,var(--a16-card))}.settings-capability-list .a16-row{padding-left:36px}.settings-capability-list .a16-row+.a16-row::before{left:60px}.capability-status-dot{width:8px;height:8px;flex:none;border-radius:50%;background:currentColor}
 .settings-paths{display:flex;flex-direction:column;gap:6px;padding:0 20px 18px}
 .settings-paths code{display:block;padding:8px 10px;border-radius:var(--r-sm);background:var(--a16-panel);color:var(--md-on-surface);overflow-wrap:anywhere}
 .admin-auth-option.selected{background:color-mix(in srgb,var(--md-primary) 8%,transparent)}

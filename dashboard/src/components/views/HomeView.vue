@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import CircularProgress from '../CircularProgress.vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getEngineStatus, hasBridge, listRuns, readDiagnostics } from '../../lib/api'
 import { store } from '../../lib/store'
 import { snackbar } from '../../lib/notify'
@@ -7,11 +8,12 @@ import { useEngineControl } from '../../composables/useEngineControl'
 
 const { starting, stopping, shuttingDown, syncStatus, startEngine, stopEngine, shutdownEngine } = useEngineControl()
 const stats = ref({ rules: '-', triggers: '-', actions: '-' })
-const schedulerText = ref('0 / 0')
+const schedulerCounts = ref({ running: 0, queued: 0 })
 const diag = ref(null)
 const recentRuns = ref([])
 const runsError = ref('')
 let statsLoading = false
+let statsRefreshPending = false
 let disposed = false
 let diagTimer = null
 
@@ -22,6 +24,7 @@ const isStarting = computed(() => starting.value || engineState.value === 'start
 const isStopping = computed(() => stopping.value || engineState.value === 'stopping')
 const pausedError = computed(() => store.engineStatus.last_error || '')
 const showFirstAutomationGuide = computed(() => store.configLoaded
+  && !store.configError
   && isControllerOnline.value
   && !store.configData.rules?.length)
 const startupPlugin = computed(() => {
@@ -47,7 +50,11 @@ const engineLabel = computed(() => {
   return isControllerOnline.value ? '已暂停' : '引擎未运行'
 })
 const engineDescription = computed(() => {
-  if (isRunning.value) return `${stats.value.rules} 条规则 · ${schedulerText.value} 正在运行 / 排队`
+  if (isRunning.value) {
+    const { running, queued } = schedulerCounts.value
+    if (running > 0 || queued > 0) return `正在执行 ${running} 项 · 排队等待 ${queued} 项`
+    return '自动化正在后台监听触发条件，随时响应。'
+  }
   if (isControllerOnline.value) return '自动化当前不会触发，仍可编辑规则和查看记录。'
   return '后台控制服务尚未运行。'
 })
@@ -130,8 +137,13 @@ function statsForStatus(status) {
     : { rules: '-', triggers: '-', actions: '-' }
 }
 async function loadStats(status = null) {
-  if (statsLoading || disposed) return
+  if (disposed) return
+  if (statsLoading) {
+    statsRefreshPending = true
+    return
+  }
   statsLoading = true
+  let diagnosticsRequested = false
   try {
     const current = status ?? await getEngineStatus()
     statusError.value = ''
@@ -139,7 +151,10 @@ async function loadStats(status = null) {
     await syncStatus(current)
     if (disposed) return
     const scheduler = current.scheduler || {}
-    schedulerText.value = `${scheduler.running ?? 0} / ${scheduler.queued ?? 0}`
+    schedulerCounts.value = {
+      running: Number(scheduler.running ?? scheduler.running_runs ?? 0),
+      queued: Number(scheduler.queued ?? scheduler.pending_runs ?? 0),
+    }
     stats.value = statsForStatus(current)
     if (!isRunning.value) diag.value = null
     const runsRead = current.api_alive === true
@@ -152,7 +167,8 @@ async function loadStats(status = null) {
         runsError.value = error.message
       })
       : Promise.resolve()
-    const diagnosticsRead = isRunning.value
+    diagnosticsRequested = isRunning.value
+    const diagnosticsRead = diagnosticsRequested
       ? readDiagnostics().then(data => {
         if (disposed || !isRunning.value) return
         diag.value = data
@@ -160,12 +176,16 @@ async function loadStats(status = null) {
       : Promise.resolve()
     await Promise.all([runsRead, diagnosticsRead])
     if (disposed) return
-    if (isRunning.value && !diag.value) statusError.value = '无法读取诊断数据，请刷新重试'
+    if (diagnosticsRequested && isRunning.value && !diag.value) statusError.value = '无法读取诊断数据，请刷新重试'
   } catch (error) {
     statusError.value = error.message || '无法读取引擎状态，请刷新重试'
     stats.value = { rules: '-', triggers: '-', actions: '-' }
   } finally {
     statsLoading = false
+    if (statsRefreshPending && !disposed) {
+      statsRefreshPending = false
+      void loadStats()
+    }
   }
 }
 
@@ -186,9 +206,24 @@ watch(isRunning, running => {
   else loadStats(store.engineStatus)
 })
 
+function startDiagTimer() {
+  if (hasBridge() && !diagTimer) diagTimer = setInterval(() => loadStats(), 30000)
+}
+let hidden = false
 onMounted(() => {
   if (isControllerOnline.value) loadStats(store.engineStatus)
-  if (hasBridge()) diagTimer = setInterval(() => loadStats(), 30000)
+  startDiagTimer()
+})
+onDeactivated(() => {
+  hidden = true
+  if (diagTimer) clearInterval(diagTimer)
+  diagTimer = null
+})
+onActivated(() => {
+  if (!hidden) return
+  hidden = false
+  if (isControllerOnline.value) loadStats(store.engineStatus)
+  startDiagTimer()
 })
 onUnmounted(() => { disposed = true; if (diagTimer) clearInterval(diagTimer) })
 </script>
@@ -207,24 +242,24 @@ onUnmounted(() => { disposed = true; if (diagTimer) clearInterval(diagTimer) })
       <button class="btn btn-filled" @click="goAutomations">创建自动化</button>
     </section>
 
-    <section class="home-engine-strip" :class="engineState">
+    <section class="home-engine-strip" :class="[engineState, { paused: isControllerOnline && !isRunning && !isStarting && !isStopping }]">
       <div class="home-engine-state">
         <span class="home-engine-icon material-symbols-outlined">{{ isRunning ? 'task_alt' : isControllerOnline ? 'pause_circle' : 'cloud_off' }}</span>
         <div><small>引擎状态</small><h3>{{ engineLabel }}</h3><p>{{ engineDescription }}</p></div>
       </div>
       <div class="home-engine-metrics">
-        <span><strong>{{ stats.rules }}</strong>规则</span>
-        <span><strong>{{ stats.triggers }}</strong>使用的触发器</span>
-        <span><strong>{{ stats.actions }}</strong>使用的动作</span>
+        <span><strong>{{ stats.rules }}</strong><em>已配置规则</em></span>
+        <span><strong>{{ stats.triggers }}</strong><em>使用的触发器</em></span>
+        <span><strong>{{ stats.actions }}</strong><em>使用的动作</em></span>
       </div>
       <div class="actions home-engine-actions">
         <button v-if="!isRunning && !isStarting && !isStopping" class="btn btn-filled" @click="startEngine">
           <span class="material-symbols-outlined">play_arrow</span>{{ isControllerOnline ? '启动自动化' : '启动引擎' }}
         </button>
-        <button v-else-if="isStarting" class="btn btn-filled" disabled><span class="spinner"></span>启动中…</button>
+        <button v-else-if="isStarting" class="btn btn-filled" disabled><CircularProgress />启动中…</button>
         <button v-else-if="isRunning && !isStopping" class="btn btn-tonal" @click="stopEngine"><span class="material-symbols-outlined">pause</span>暂停</button>
-        <button v-else class="btn btn-tonal" disabled><span class="spinner"></span>暂停中…</button>
-        <button v-if="isControllerOnline && !isRunning && !isStarting && !isStopping" class="btn btn-text btn-danger" :disabled="shuttingDown" @click="shutdownEngine">
+        <button v-else class="btn btn-tonal" disabled><CircularProgress />暂停中…</button>
+        <button v-if="isControllerOnline && !isRunning && !isStarting && !isStopping" class="btn btn-outlined btn-danger" :disabled="shuttingDown" @click="shutdownEngine">
           {{ shuttingDown ? '停止中…' : '彻底停止' }}
         </button>
       </div>
@@ -251,7 +286,7 @@ onUnmounted(() => { disposed = true; if (diagTimer) clearInterval(diagTimer) })
           <button class="btn btn-text" @click="goRuns()">查看全部<span class="material-symbols-outlined">arrow_forward</span></button>
         </header>
         <p v-if="runsError" class="danger-text" role="status">{{ runsError }}，可刷新重试。</p>
-        <div v-if="recentRuns.length" class="home-run-list">
+        <div v-if="recentRuns.length" class="home-run-list stagger">
           <button v-for="run in recentRuns" :key="run.run_id" class="home-run-row" @click="goRuns(run.run_id)">
             <span class="material-symbols-outlined" :class="`run-${run.status}`">{{ runMeta(run.status).icon }}</span>
             <span class="home-run-copy"><b>{{ run.rule_name || '未命名自动化' }}</b><small>{{ formatRunTime(run.started_at) }} · {{ formatDuration(run.duration_ms) }}</small></span>
@@ -267,7 +302,7 @@ onUnmounted(() => { disposed = true; if (diagTimer) clearInterval(diagTimer) })
           <div><h3>需要关注</h3><p>引擎与插件的最近异常</p></div>
           <button class="btn btn-text" @click="goDiagnostics">系统日志<span class="material-symbols-outlined">arrow_forward</span></button>
         </header>
-        <div v-if="diagLines.length" class="home-issue-list">
+        <div v-if="diagLines.length" class="home-issue-list stagger">
           <button v-for="(line, index) in diagLines" :key="index" class="home-issue-row" @click="goDiagnostics">
             <span class="material-symbols-outlined" :class="line.level">{{ line.icon }}</span>
             <span>{{ line.text }}</span>

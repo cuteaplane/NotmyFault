@@ -1,9 +1,8 @@
-from notmyfault.plugin_api import action_values
+from notmyfault.plugin_api import action_values, platform
 
 
 def run_with_context(action_info, params, context):
     params = action_values(params)
-    from notmyfault.platform.platform_support import show_notification
 
     title = params.get("title", "NotmyFault")
     message = params.get("message", "")
@@ -18,6 +17,4 @@ def run_with_context(action_info, params, context):
     title = title[:100]
     message = message[:500]
     print(f"[Action:notify] 显示通知 (标题 {len(title)} 字符，正文 {len(message)} 字符)")
-    ok = show_notification(title, message)
-    if not ok:
-        raise RuntimeError("系统通知发送失败（通知服务不可用）")
+    platform.desktop.notify(title, message)

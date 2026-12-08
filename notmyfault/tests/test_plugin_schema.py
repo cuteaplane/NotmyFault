@@ -1,10 +1,13 @@
 """插件元数据 Schema。"""
 
+import importlib.util
+import inspect
 import json
 from pathlib import Path
 
 import pytest
 
+from notmyfault.plugin_api import HOST_API_VERSION
 from notmyfault.security.plugin_checks import inspect_plugin
 from notmyfault.security.plugin_schema import validate_plugin_meta
 from notmyfault.security.plugin_schema import check_payload_contract
@@ -12,6 +15,15 @@ from notmyfault.security.plugin_schema import scan_plugins
 
 # 这两个能力在载入阶段就被否掉，不需要在 permissions 里声明
 FORBIDDEN_CAPABILITIES = frozenset({"self_elevation", "dynamic_exec"})
+# 这三项对应底层实现，转调平台门面后不再保留在清单中
+IMPLEMENTATION_PERMISSIONS = frozenset({"native_api", "external_binary", "registry"})
+EXPECTED_POLL_V1_TRIGGERS = frozenset({
+    "audio_device", "battery_level", "clipboard", "cron_schedule",
+    "directory_quiescent", "file_content", "folder_monitor", "idle_detect",
+    "path_exists", "process_state", "session_lock", "system_resource",
+    "system_startup", "time_schedule", "usb_insert", "wifi_network",
+    "window_title",
+})
 
 
 def make_meta(**overrides):
@@ -26,6 +38,55 @@ def make_meta(**overrides):
     meta["trigger_api" if "trigger_api" in overrides else "execution_api"] = "event-v2" if "trigger_api" in overrides else "context-v1"
     meta.update(overrides)
     return meta
+
+
+@pytest.mark.parametrize("kind", ["action", "trigger"])
+def test_required_and_optional_capabilities_validate(kind):
+    overrides = {"trigger_api": "event-v2"} if kind == "trigger" else {}
+    meta = make_meta(
+        requires_capabilities=["media.control"],
+        optional_capabilities=["audio.control"],
+        **overrides,
+    )
+    assert validate_plugin_meta(meta, kind) == (True, [])
+
+
+@pytest.mark.parametrize("field", ["requires_capabilities", "optional_capabilities"])
+@pytest.mark.parametrize("value", [
+    None, "display.power", [], [None], [""], [" "], [["display.power"]],
+    ["unknown.capability"], ["display.power", "display.power"],
+])
+def test_capability_declarations_reject_invalid_values(field, value):
+    valid, errors = validate_plugin_meta(make_meta(**{field: value}), "action")
+    assert not valid
+    assert errors
+
+
+def test_required_and_optional_capabilities_must_not_overlap():
+    valid, errors = validate_plugin_meta(make_meta(
+        requires_capabilities=["display.power"],
+        optional_capabilities=["display.power"],
+    ), "action")
+    assert not valid
+    assert any("不能重复" in error for error in errors)
+
+
+@pytest.mark.parametrize("kind", ["action", "trigger"])
+def test_builtin_manifests_validate(kind):
+    root = Path(__file__).resolve().parents[1] / f"{kind}s"
+    paths = sorted(root.glob(f"*/{kind}.json"))
+    assert paths
+    for path in paths:
+        raw = path.read_text(encoding="utf-8")
+        meta = json.loads(raw)
+        valid, errors = validate_plugin_meta(meta, kind)
+        assert valid, f"{path}: {errors}"
+        assert meta.get("origin") == "builtin", path.parent.name
+        assert meta.get("engines") == {"notmyfault_api": HOST_API_VERSION}, path.parent.name
+        assert isinstance(meta.get("permissions"), list), path.parent.name
+        if "platforms" in meta:
+            assert len(meta["platforms"]) == 1, f"{path.parent.name}: 多平台插件不应限制 platforms"
+        assert raw == json.dumps(meta, ensure_ascii=False, indent=4) + "\n", f"{path.parent.name}: 清单格式未统一"
 
 
 def test_builtin_action_manifests_declare_retry_safety_and_valid_contracts():
@@ -46,7 +107,8 @@ def test_validate_plugin_meta_reports_instead_of_raising():
     fields = (
         "id", "name", "description", "version_code", "version",
         "package_name", "platforms", "permissions", "params", "outputs",
-        "security", "contributes", "requires_capabilities", "engines",
+        "security", "contributes", "requires_capabilities", "optional_capabilities", "engines",
+        "origin", "execution_mode",
     )
     for field in fields:
         for value in BAD_FIELD_VALUES:
@@ -62,6 +124,25 @@ def test_validate_plugin_meta_reports_instead_of_raising():
     assert errors
 
 
+@pytest.mark.parametrize("overrides", [
+    {"outputs": [{"name": "value", "type": "string", "summary": []}]},
+    {"params": [{"name": "value", "type": [], "description": "x"}]},
+    {"params": [{"name": "value", "type": "string", "summary": []}]},
+    {"security": {"rule_approval": [], "literal_only_params": [], "admin_executables": []}},
+    {"platforms": [[]]},
+    {"requires_capabilities": [[]]},
+    {"contributes": {"commands": [{"id": "c1", "title": "t", "handler": "a.py:f"}],
+                     "views": [{"id": "v1", "title": "t", "page": "a.html", "commands": [[]]}],
+                     "data_types": [{"id": "d1", "version": 1, "binding": []}],
+                     "parameter_editors": [{"id": "e1", "parameter": [], "command": "c1",
+                                            "ui": {"control": []}}]}},
+])
+def test_nested_malformed_metadata_reports_instead_of_raising(overrides):
+    valid, errors = validate_plugin_meta(make_meta(**overrides), "action")
+    assert valid is False
+    assert errors
+
+
 @pytest.mark.parametrize(
     "kind, json_name",
     [("action", "action.json"), ("trigger", "trigger.json")],
@@ -71,11 +152,17 @@ def test_builtin_manifests_declare_every_capability_their_code_uses(kind, json_n
     meta_paths = sorted((plugin_root / f"{kind}s").glob(f"*/{json_name}"))
     assert meta_paths
     for meta_path in meta_paths:
+        plugin_id = meta_path.parent.name
         inspection = inspect_plugin(str(meta_path.parent), kind, "builtin")
         detected = set(inspection.capabilities) - FORBIDDEN_CAPABILITIES
         declared = set(inspection.meta.get("permissions") or [])
         missing = sorted(detected - declared)
-        assert not missing, f"{meta_path.parent.name}: 代码用到但未声明的能力 {missing}"
+        assert not missing, f"{plugin_id}: 代码用到但未声明的能力 {missing}"
+        extra = (declared & IMPLEMENTATION_PERMISSIONS) - detected
+        # open_url 用标准库 webbrowser 启动系统浏览器，静态扫描不会检出 external_binary
+        if kind == "action" and plugin_id == "open_url":
+            extra -= {"external_binary"}
+        assert not extra, f"{plugin_id}: 清单残留未使用的实现权限 {sorted(extra)}"
 
 
 def test_shared_types_and_structured_ports_validate_through_plugin_metadata():
@@ -443,8 +530,20 @@ def test_scan_plugins_returns_valid_manifests_without_enabled(tmp_path):
 def test_builtin_trigger_manifests_use_event_v2():
     manifests = sorted((Path(__file__).resolve().parents[1] / "triggers").glob("*/trigger.json"))
     assert manifests
+    poll_v1_triggers = set()
     for path in manifests:
         meta = json.loads(path.read_text(encoding="utf-8"))
         valid, errors = validate_plugin_meta(meta, "trigger")
         assert valid, f"{path.parent.name}: {errors}"
         assert meta["trigger_api"] == "event-v2"
+        if meta.get("sampling_api") == "poll-v1":
+            poll_v1_triggers.add(path.parent.name)
+            spec = importlib.util.spec_from_file_location(
+                f"schema_check_{path.parent.name}", path.with_name("trigger.py")
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            sampler_factory = getattr(module, "create_sampler", None)
+            assert callable(sampler_factory), f"{path.parent.name}: 缺少 create_sampler"
+            inspect.signature(sampler_factory).bind(None)
+    assert poll_v1_triggers == EXPECTED_POLL_V1_TRIGGERS

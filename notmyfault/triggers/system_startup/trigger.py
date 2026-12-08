@@ -43,5 +43,8 @@ class SystemStartupTrigger(PollingTrigger):
         self.completed = True
 
 
+create_sampler = SystemStartupTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     SystemStartupTrigger(meta, config, emit_event, shutdown_event).run()

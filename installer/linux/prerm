@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl disable --now notmyfault-platform.socket || true
+        systemctl stop 'notmyfault-platform@*.service' || true
+    else
+        systemctl disable notmyfault-platform.socket || true
+    fi
+fi
