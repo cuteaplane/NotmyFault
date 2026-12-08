@@ -112,7 +112,7 @@ def core_source_files(package_root: Path) -> dict[str, Path]:
         if path.is_file() and path.suffix == ".py":
             files[relative] = path
     root = package_root.parent
-    for name in ("NOTMYFAULT.pyw", "dashboard.pyw", "build.py"):
+    for name in ("engine.py", "dashboard.py", "build.py"):
         path = root / name
         reject_link(path)
         if path.is_file():

@@ -56,7 +56,7 @@ def create_shortcut():
     root = Path(__file__).resolve().parents[1]
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     target = pythonw if pythonw.exists() else Path(sys.executable)
-    args = f'"{root / "NOTMYFAULT.pyw"}"'
+    args = f'"{root / "engine.py"}"'
     icon = root / "logo.ico"
     try:
         shell_link = comtypes.client.CreateObject(ShellLink, interface=IShellLinkW)

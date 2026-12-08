@@ -19,7 +19,7 @@ from notmyfault.application_paths import ApplicationPaths
 
 @pytest.fixture
 def dashboard(monkeypatch):
-    path = Path(__file__).resolve().parents[2] / "dashboard.pyw"
+    path = Path(__file__).resolve().parents[2] / "dashboard.py"
     loader = importlib.machinery.SourceFileLoader("desktop_dashboard_test", str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     monkeypatch.setitem(sys.modules, loader.name, module)
@@ -296,7 +296,7 @@ def test_autostart_preserves_arguments_and_failed_settings(monkeypatch):
     icon = tray.TrayIcon()
     assert icon.set_auto_start(True) is True
     assert values[tray.AUTO_START_NAME] == subprocess.list2cmdline([
-        sys.executable, r"C:\App Folder\NOTMYFAULT.pyw"
+        sys.executable, r"C:\App Folder\engine.py"
     ])
     assert tray._is_auto_start_enabled() is True
     monkeypatch.setattr(sys, "frozen", True)

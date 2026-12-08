@@ -30,7 +30,7 @@ public static class Smoke
                 return new AssemblyName(request.Name).Name == AssemblyName.GetAssemblyName(probeAssembly).Name
                     ? Assembly.LoadFrom(probeAssembly) : null;
             };
-        if (args.Length > 0 && Path.GetFileName(args[0]) == "dashboard.pyw")
+        if (args.Length > 0 && Path.GetFileName(args[0]) == "dashboard.py")
         {
             string observation = Path.Combine(Environment.CurrentDirectory, "launch-observed.txt");
             File.WriteAllLines(observation + ".tmp", args);
@@ -173,7 +173,7 @@ internal static class Scenarios
         Directory.CreateDirectory(scripts);
         Directory.CreateDirectory(app);
         File.Copy(Assembly.GetExecutingAssembly().Location, Path.Combine(scripts, "pythonw.exe"));
-        string dashboard = Path.Combine(app, "dashboard.pyw");
+        string dashboard = Path.Combine(app, "dashboard.py");
         File.WriteAllText(dashboard, "");
         string observation = Path.Combine(app, "launch-observed.txt");
         string previous = Environment.GetEnvironmentVariable("NOTMYFAULT_SMOKE_INSTALLER");

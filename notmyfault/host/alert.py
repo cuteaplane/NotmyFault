@@ -10,21 +10,21 @@ if os.name == "nt":
     from windows_toasts import Toast, ToastButton
 
 
-def _dashboard_pyw_path() -> str:
-    """返回 dashboard.pyw 的绝对路径"""
+def _dashboard_entry_path() -> str:
+    """返回 dashboard.py 的绝对路径"""
     project_root = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "..")
     )
-    return os.path.join(project_root, "dashboard.pyw")
+    return os.path.join(project_root, "dashboard.py")
 
 
 def _launch_dashboard() -> None:
-    dashboard_pyw = _dashboard_pyw_path()
-    if not os.path.exists(dashboard_pyw):
-        print(f"[Alert] 找不到 dashboard 入口: {dashboard_pyw}", file=sys.stderr)
+    dashboard_entry = _dashboard_entry_path()
+    if not os.path.exists(dashboard_entry):
+        print(f"[Alert] 找不到 dashboard 入口: {dashboard_entry}", file=sys.stderr)
         return
     try:
-        launch_python_entry(dashboard_pyw)
+        launch_python_entry(dashboard_entry)
         print("[Alert] 已拉起 Dashboard")
     except Exception as e:
         print(f"[Alert] 拉起 Dashboard 失败: {e}", file=sys.stderr)

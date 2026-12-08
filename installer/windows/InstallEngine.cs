@@ -154,7 +154,7 @@ namespace NotmyFault.Setup
                     RequireFile(runtime);
                     RequireFile(Path.Combine(app, "requirements.txt"));
                     RequireFile(Path.Combine(app, "build.py"));
-                    RequireFile(Path.Combine(app, "dashboard.pyw"));
+                    RequireFile(Path.Combine(app, "dashboard.py"));
                     RequireFile(Path.Combine(app, "build.json"));
                     RequireFile(Path.Combine(app, "build.json.sig"));
                     if (System.IO.Directory.Exists(Path.Combine(app, ".private")))
@@ -396,7 +396,7 @@ namespace NotmyFault.Setup
                 "Set shell = CreateObject(\"WScript.Shell\")\r\nSet files = CreateObject(\"Scripting.FileSystemObject\")\r\n" +
                 "root = files.GetParentFolderName(WScript.ScriptFullName)\r\nq = Chr(34)\r\n" +
                 "shell.CurrentDirectory = root & \"\\app\"\r\n" +
-                "shell.Run q & root & \"\\.venv\\Scripts\\pythonw.exe\" & q & \" \" & q & root & \"\\app\\dashboard.pyw\" & q, 0, False\r\n";
+                "shell.Run q & root & \"\\.venv\\Scripts\\pythonw.exe\" & q & \" \" & q & root & \"\\app\\dashboard.py\" & q, 0, False\r\n";
             File.WriteAllText(path, text, Encoding.Unicode);
             return path;
         }
@@ -417,7 +417,7 @@ namespace NotmyFault.Setup
                 shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut,
                     new object[] { Path.Combine(directory, ".venv", "Scripts", "pythonw.exe") });
                 shortcutType.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut,
-                    new object[] { Quote(Path.Combine(directory, "app", "dashboard.pyw")) });
+                    new object[] { Quote(Path.Combine(directory, "app", "dashboard.py")) });
                 shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut,
                     new object[] { Path.Combine(directory, "app") });
                 shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "NotmyFault" });
@@ -435,11 +435,11 @@ namespace NotmyFault.Setup
             string python = Path.Combine(result.Directory, ".venv", "Scripts", "pythonw.exe");
             string app = Path.Combine(result.Directory, "app");
             RequireFile(python);
-            RequireFile(Path.Combine(app, "dashboard.pyw"));
+            RequireFile(Path.Combine(app, "dashboard.py"));
             Process process = Process.Start(new ProcessStartInfo
             {
                 FileName = python,
-                Arguments = Quote(Path.Combine(app, "dashboard.pyw")) + (result.Upgraded ? "" : " --first-run"),
+                Arguments = Quote(Path.Combine(app, "dashboard.py")) + (result.Upgraded ? "" : " --first-run"),
                 WorkingDirectory = app,
                 UseShellExecute = false,
                 CreateNoWindow = true

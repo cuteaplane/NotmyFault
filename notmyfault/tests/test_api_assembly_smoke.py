@@ -48,7 +48,7 @@ def test_real_api_engine_store_event_and_hot_reload_assembly(monkeypatch, tmp_pa
     monkeypatch.setattr("notmyfault.platform.platform_support.show_notification", lambda *args, **kwargs: None)
     if sys.platform == "win32":
         monkeypatch.setattr("Win_toaster.AUMID_Register.register_toaster", lambda *args, **kwargs: None)
-    launcher_path = Path(__file__).resolve().parents[2] / "NOTMYFAULT.pyw"
+    launcher_path = Path(__file__).resolve().parents[2] / "engine.py"
     namespace = runpy.run_path(str(launcher_path), run_name="notmyfault_assembly_test")
     monkeypatch.setattr(signal, "signal", lambda *args: None)
     monkeypatch.setattr(

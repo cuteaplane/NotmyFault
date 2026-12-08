@@ -6,22 +6,22 @@ import winreg
 
 
 def register_protocol() -> bool:
-    """注册 notmyfault:// 协议并启动 dashboard.pyw，注册表写入 HKCU"""
+    """注册 notmyfault:// 协议并启动 dashboard.py，注册表写入 HKCU"""
     protocol = "notmyfault"
     key_path = f"SOFTWARE\\Classes\\{protocol}"
 
-    dashboard_pyw = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "dashboard.pyw")
+    dashboard_entry = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "dashboard.py")
     )
-    if not os.path.exists(dashboard_pyw):
-        print(f"[Protocol] 找不到 dashboard.pyw: {dashboard_pyw}")
+    if not os.path.exists(dashboard_entry):
+        print(f"[Protocol] 找不到 dashboard.py: {dashboard_entry}")
         return False
 
     pythonw = sys.executable.replace("python.exe", "pythonw.exe")
     if not os.path.exists(pythonw):
         pythonw = sys.executable  # 当前解释器没有 pythonw.exe 时使用原路径
 
-    command = f'"{pythonw}" "{dashboard_pyw}" --protocol "%1"'
+    command = f'"{pythonw}" "{dashboard_entry}" --protocol "%1"'
 
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
@@ -33,7 +33,7 @@ def register_protocol() -> bool:
         ) as key:
             winreg.SetValue(key, "", winreg.REG_SZ, command)
 
-        print(f"[Protocol] 已注册协议: {protocol}:// → dashboard.pyw")
+        print(f"[Protocol] 已注册协议: {protocol}:// → dashboard.py")
         return True
     except OSError as e:
         print(f"[Protocol] 注册协议失败: {e}")

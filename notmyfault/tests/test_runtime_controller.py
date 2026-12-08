@@ -62,7 +62,7 @@ def test_runtime_controller_owns_generation_and_current_engine():
 
 
 def test_desktop_runner_forwards_event_sink_to_engine_factory(monkeypatch, tmp_path):
-    launcher_path = Path(__file__).resolve().parents[2] / "NOTMYFAULT.pyw"
+    launcher_path = Path(__file__).resolve().parents[2] / "engine.py"
     namespace = runpy.run_path(str(launcher_path), run_name="notmyfault_launcher_test")
     observed = {}
     engine = object()
@@ -119,7 +119,7 @@ def test_desktop_runner_forwards_event_sink_to_engine_factory(monkeypatch, tmp_p
 
 
 def test_force_shutdown_flushes_history_after_worker_shutdown(monkeypatch, tmp_path):
-    launcher_path = Path(__file__).resolve().parents[2] / "NOTMYFAULT.pyw"
+    launcher_path = Path(__file__).resolve().parents[2] / "engine.py"
     namespace = runpy.run_path(str(launcher_path), run_name="notmyfault_force_shutdown_test")
     monkeypatch.setattr(signal, "signal", lambda *args: None)
     paths = namespace["ApplicationPaths"](
@@ -154,7 +154,7 @@ def test_force_shutdown_flushes_history_after_worker_shutdown(monkeypatch, tmp_p
 
 def test_runtime_controller_rejects_restart_while_old_thread_is_stopping():
     class DirtyEngine(FakeEngine):
-        _shutdown_clean = False
+        shutdown_clean = False
         hold = threading.Event()
         stops = []
         allow_cleanup = False
@@ -166,7 +166,7 @@ def test_runtime_controller_rejects_restart_while_old_thread_is_stopping():
 
         def shutdown(self, timeout):
             self.stops.append(timeout)
-            self._shutdown_clean = self.allow_cleanup
+            self.shutdown_clean = self.allow_cleanup
 
     engine = DirtyEngine()
     controller = RuntimeController(lambda on_event=None: engine)

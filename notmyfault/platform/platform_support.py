@@ -12,6 +12,21 @@ from datetime import datetime
 from pathlib import Path
 
 
+def restore_snap_host_environ() -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    # Snap 版 VSCode 会把 GSETTINGS_SCHEMA_DIR 等变量改到 snap 目录，QtWebEngine 读到旧 schema 会直接崩溃
+    suffix = "_VSCODE_SNAP_ORIG"
+    for key, value in list(os.environ.items()):
+        if not key.endswith(suffix) or key == suffix:
+            continue
+        target = key[: -len(suffix)]
+        if value:
+            os.environ[target] = value
+        else:
+            os.environ.pop(target, None)
+
+
 def get_config_dir() -> str:
     """返回当前平台的用户配置目录"""
     if sys.platform == "win32":
@@ -26,14 +41,27 @@ def get_config_dir() -> str:
     return posixpath.join(str(Path.home()).replace("\\", "/"), ".config", "notmyfault")
 
 
+def _python_isolation_flags() -> list[str]:
+    flags: list[str] = []
+    if sys.flags.ignore_environment:
+        flags.append("-E")
+    if sys.flags.no_user_site:
+        flags.append("-s")
+    return flags
+
+
 def launch_python_entry(entry_path: str) -> None:
     """使用当前 Python 启动独立入口脚本"""
+    restore_snap_host_environ()
     popen_options: dict[str, object] = {}
     if sys.platform == "win32":
         popen_options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         popen_options["start_new_session"] = True
-    subprocess.Popen([sys.executable, entry_path], **popen_options)
+    subprocess.Popen(
+        [sys.executable, *_python_isolation_flags(), entry_path],
+        **popen_options,
+    )
 
 
 def show_notification(title: str, message: str) -> bool:
@@ -82,13 +110,20 @@ def set_linux_autostart(enabled: bool, project_root: str) -> bool:
     def quote_exec(value: str) -> str:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-    entry_path = posixpath.join(project_root.replace("\\", "/"), "NOTMYFAULT.pyw")
+    from notmyfault.application_paths import is_deb_installation
+
+    if is_deb_installation(Path(project_root)):
+        exec_line = "/usr/bin/notmyfault engine"
+    else:
+        entry_path = posixpath.join(project_root.replace("\\", "/"), "engine.py")
+        command = [sys.executable, *_python_isolation_flags(), entry_path]
+        exec_line = " ".join(quote_exec(part) for part in command)
     desktop_file.parent.mkdir(parents=True, exist_ok=True)
     desktop_file.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=NotmyFault Engine\n"
-        f"Exec={quote_exec(sys.executable)} {quote_exec(entry_path)}\n"
+        f"Exec={exec_line}\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"
         "X-KDE-autostart-after=panel\n",

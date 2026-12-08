@@ -60,7 +60,7 @@ class TrayIcon:
                 pystray.MenuItem(
                     "开机自启",
                     self._toggle_auto_start,
-                    checked=lambda _item: AUTO_START_FILE.exists(),
+                    checked=lambda _item: linux_autostart_path().exists(),
                 ),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("退出", self._exit),
@@ -108,7 +108,7 @@ class TrayIcon:
             self._on_toggle_engine()
 
     def _toggle_auto_start(self, _icon=None, _item=None) -> None:
-        set_linux_autostart(not AUTO_START_FILE.exists(), str(PROJECT_ROOT))
+        set_linux_autostart(not linux_autostart_path().exists(), str(PROJECT_ROOT))
         if self._icon:
             self._icon.update_menu()
 

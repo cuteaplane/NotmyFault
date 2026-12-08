@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = Path(__file__).resolve().parent
 APP_FILES = (
-    "build.py", "dashboard.pyw", "NOTMYFAULT.pyw", "nmf.py",
+    "build.py", "dashboard.py", "engine.py", "nmf.py",
     "logo.ico", "logo.png", "LICENSE", "requirements.txt",
 )
 SKIP_NAMES = {"__pycache__", ".git", ".private"}

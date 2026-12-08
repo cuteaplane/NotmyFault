@@ -5,9 +5,15 @@ import socket
 import threading
 import time
 from datetime import datetime
-from notmyfault.platform.platform_support import launch_python_entry
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, PROJECT_ROOT)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from notmyfault.platform.platform_support import (
+    launch_python_entry,
+    restore_snap_host_environ,
+)
+if sys.platform.startswith("linux"):
+    restore_snap_host_environ()
 
 
 _DASHBOARD_CONTROL_PORT = 19197
@@ -41,10 +47,10 @@ def _send_dashboard_command(command: bytes) -> bool:
 def _open_dashboard():
     if _send_dashboard_command(_DASHBOARD_SHOW):
         return
-    dashboard_pyw = os.path.join(PROJECT_ROOT, "dashboard.pyw")
-    if os.path.exists(dashboard_pyw):
+    dashboard_entry = os.path.join(PROJECT_ROOT, "dashboard.py")
+    if os.path.exists(dashboard_entry):
         try:
-            launch_python_entry(dashboard_pyw)
+            launch_python_entry(dashboard_entry)
             return
         except Exception:
             pass
@@ -107,6 +113,13 @@ def setup_logging(log_dir: str) -> str:
             self._lock = lock
             self._pending = True  # 下一行需要写时间戳
 
+        def _write_terminal(self, text: str) -> None:
+            if self.orig is not None:
+                try:
+                    self.orig.write(text)
+                except OSError:
+                    self.orig = None
+
         def write(self, text: str):
             if not text:
                 return
@@ -115,34 +128,33 @@ def setup_logging(log_dir: str) -> str:
                 for i, line in enumerate(text.splitlines(True)):
                     if i == 0 and not self._pending:
                         self.file.write(line)
-                        if self.orig is not None:
-                            self.orig.write(line)
+                        self._write_terminal(line)
                     elif line.strip():
                         prefix = f"[{ts}] "
                         self.file.write(prefix + line)
-                        if self.orig is not None:
-                            self.orig.write(prefix + line)
+                        self._write_terminal(prefix + line)
                         self._pending = False
                     else:
                         self.file.write(line)
-                        if self.orig is not None:
-                            self.orig.write(line)
+                        self._write_terminal(line)
                     if line.endswith("\n"):
                         self._pending = True
-                try:
-                    self.file.flush()
-                    if self.orig is not None:
-                        self.orig.flush()
-                except Exception:
-                    pass
+                self._flush()
 
         def isatty(self) -> bool:
             return False  # 日志文件不是终端，uvicorn 不需要输出颜色
 
-        def flush(self):
+        def _flush(self) -> None:
             self.file.flush()
             if self.orig is not None:
-                self.orig.flush()
+                try:
+                    self.orig.flush()
+                except OSError:
+                    self.orig = None
+
+        def flush(self):
+            with self._lock:
+                self._flush()
 
     sys.stdout = _TimestampWriter(log_fp, sys.__stdout__, _log_io_lock)
     sys.stderr = _TimestampWriter(log_fp, sys.__stderr__, _log_io_lock)
@@ -345,6 +357,8 @@ class EngineRunner:
                     socket.SO_EXCLUSIVEADDRUSE,
                     1,
                 )
+            elif sys.platform.startswith("linux"):
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", port))
             listener.listen(128)
             return listener
@@ -478,12 +492,13 @@ class EngineRunner:
 
 
 def main():
-    # 主进程拒绝管理员令牌，插件提权统一走 notmyfault.security.sudo 的 UAC 授权
+    # 主进程拒绝管理员令牌，插件提权统一走 notmyfault.security.sudo 授权
     from notmyfault.security.security import is_admin_process
     if is_admin_process():
+        elevation_channel = "弹出 UAC 授权" if os.name == "nt" else "通过系统管理员认证窗口授权"
         print(
             "[Engine] [!!] NotmyFault 不允许以管理员身份启动：请用普通用户权限运行"
-            "插件需要提权时将通过弹出 UAC 授权",
+            f"插件需要提权时将通过{elevation_channel}",
             file=sys.stderr,
         )
         raise SystemExit(1)

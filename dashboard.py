@@ -327,7 +327,7 @@ class DashboardAPI:
                 )
                 if sibling:
                     command = [sibling]
-                elif os.path.exists(os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")):
+                elif os.path.exists(os.path.join(PROJECT_ROOT, "engine.py")):
                     command = [sys.executable, "--engine"]
                 else:
                     return {
@@ -341,13 +341,13 @@ class DashboardAPI:
             except Exception as e:
                 return {"ok": False, "error": str(e)}
         else:
-            pyw = os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")
-            if not os.path.exists(pyw):
-                return {"ok": False, "error": f"找不到 {pyw}"}
+            engine_entry = os.path.join(PROJECT_ROOT, "engine.py")
+            if not os.path.exists(engine_entry):
+                return {"ok": False, "error": f"找不到 {engine_entry}"}
             try:
                 from notmyfault.platform.platform_support import launch_python_entry
 
-                launch_python_entry(pyw)
+                launch_python_entry(engine_entry)
             except Exception as e:
                 return {"ok": False, "error": str(e)}
 
@@ -453,6 +453,16 @@ class DashboardAPI:
     def get_api_token(self) -> str:
         return self._get_api_token()
 
+    def get_platform_service_status(self) -> dict:
+        from notmyfault.platform.linux.service_install import status
+
+        return status()
+
+    def install_platform_service(self) -> dict:
+        from notmyfault.platform.linux.service_install import install
+
+        return install()
+
     def get_auto_start(self) -> dict:
         try:
             if sys.platform == "win32":
@@ -556,11 +566,14 @@ def _start_static_server(directory, port=DASHBOARD_PORT):
 
 def _ensure_dashboard_build():
     """源码或构建配置比 index.html 新时重新构建，发行包直接使用随包产物。"""
-    root = Path(PROJECT_ROOT) / "dashboard"
+    from notmyfault.application_paths import is_deb_installation
+
+    project = Path(PROJECT_ROOT)
+    root = project / "dashboard"
     index = root / "dist" / "index.html"
+    if getattr(sys, "frozen", False) or is_deb_installation(project):
+        return index.is_file()
     if index.is_file():
-        if getattr(sys, "frozen", False):
-            return True
         inputs = [root / name for name in (
             "index.html", "package.json", "package-lock.json", "vite.config.js",
         )]
@@ -612,11 +625,14 @@ def _resolve_dashboard_url():
     return None, None
 
 def main():
+    if sys.platform.startswith("linux"):
+        from notmyfault.platform.platform_support import restore_snap_host_environ
+
+        restore_snap_host_environ()
+        _patch_qt_permission_policy()
+
     preload = threading.Thread(target=_preload_webview, name="webview-preload", daemon=True)
     preload.start()
-
-    if sys.platform.startswith("linux"):
-        _patch_qt_permission_policy()
 
     from notmyfault.application_paths import ApplicationPaths
 
@@ -644,12 +660,13 @@ def main():
 
     static_httpd = None
     try:
-        # 每次启动都调用协议注册器，注册器内部保持幂等
-        try:
-            from Win_toaster.AUMID_Register import register_protocol
-            register_protocol()
-        except Exception:
-            pass
+        if os.name == "nt":
+            # 每次启动都调用协议注册器，注册器内部保持幂等
+            try:
+                from Win_toaster.AUMID_Register import register_protocol
+                register_protocol()
+            except Exception:
+                pass
 
         dashboard_url, static_httpd = _resolve_dashboard_url()
         if not dashboard_url:
@@ -761,9 +778,9 @@ def main():
 
 if __name__ == "__main__":
     if "--engine" in sys.argv:
-        engine_entry = os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")
+        engine_entry = os.path.join(PROJECT_ROOT, "engine.py")
         if not os.path.exists(engine_entry):
-            raise SystemExit("找不到 NOTMYFAULT.pyw 引擎入口")
+            raise SystemExit("找不到 engine.py 引擎入口")
         import runpy
         runpy.run_path(engine_entry, run_name="__main__")
     else:

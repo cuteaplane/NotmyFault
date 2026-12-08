@@ -315,7 +315,7 @@ def _auto_start_command() -> str:
         return subprocess.list2cmdline([sys.executable])
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     executable = pythonw if os.path.isfile(pythonw) else sys.executable
-    return subprocess.list2cmdline([executable, os.path.join(PROJECT_ROOT, "NOTMYFAULT.pyw")])
+    return subprocess.list2cmdline([executable, os.path.join(PROJECT_ROOT, "engine.py")])
 
 
 def _register_auto_start():
