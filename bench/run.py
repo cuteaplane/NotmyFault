@@ -23,6 +23,7 @@ import psutil
 from notmyfault.core.compiled_rules import thaw
 from notmyfault.core.engine import AutomationEngine
 from notmyfault.core.event_bus import EventBus
+from notmyfault.core.graph_runtime import graph_state
 from notmyfault.core.plugin_worker import run_isolated_action
 from notmyfault.core.runtime_rules import prepare_rules
 from notmyfault.core.workflow import build_context
@@ -130,7 +131,7 @@ def dispatch(count):
 
     bus = EventBus(
         snapshot_fn=lambda: snapshot, rules_lock=threading.RLock(),
-        triggers_meta_fn=lambda: triggers, actions_meta_fn=lambda: {},
+        triggers_meta_fn=lambda: triggers,
         is_shutdown_fn=lambda: False, safe_on_event=lambda *args: None,
         scheduler_submit_fn=submit,
     )
@@ -226,8 +227,9 @@ def workflow(directory, count, *, payload_mb=0, blob_kind=None):
             context = build_context(rule["name"], "signal_0", {}, [], rule["rule_id"], run_id)
             snapshot.prepare_context(rule, context)
             context["_plugins"] = snapshot.plugins
-            context["_entry_root"] = entry_root
-            context["_entry_choices"] = {entry_root: "event"}
+            state = graph_state(context)
+            state.entry_root = entry_root
+            state.entry_choices[entry_root] = "event"
             decision = engine._run_manager.submit(rule["rule_id"], rule, rule["name"], context)
             if not signal.wait(60):
                 raise TimeoutError(f"性能测量中的运行 {run_id} 未结束（提交状态：{decision}）")
