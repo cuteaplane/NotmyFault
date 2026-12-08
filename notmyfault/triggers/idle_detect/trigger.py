@@ -27,5 +27,8 @@ class IdleDetectTrigger(PollingTrigger):
         self.emit({"state": "idle" if idle else "active", "idle_seconds": idle_secs})
 
 
+create_sampler = IdleDetectTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     IdleDetectTrigger(meta, config, emit_event, shutdown_event).run()

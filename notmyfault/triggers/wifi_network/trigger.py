@@ -26,5 +26,8 @@ class WifiNetworkTrigger(PollingTrigger):
         self.emit({"ssid": current, "previous_ssid": current, "connected": bool(current), "target": self.target})
 
 
+create_sampler = WifiNetworkTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     WifiNetworkTrigger(meta, config, emit_event, shutdown_event).run()

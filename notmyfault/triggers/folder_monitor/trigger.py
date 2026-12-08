@@ -77,5 +77,8 @@ class FolderMonitorTrigger(PollingTrigger):
         self._snapshot = new_snapshot
 
 
+create_sampler = FolderMonitorTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     FolderMonitorTrigger(meta, config, emit_event, shutdown_event).run()

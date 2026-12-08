@@ -28,5 +28,8 @@ class AudioDeviceTrigger(PollingTrigger):
             self.emit({"device_type": flow, "device_id": current, "previous_device_id": current, "changed": True})
 
 
+create_sampler = AudioDeviceTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     AudioDeviceTrigger(meta, config, emit_event, shutdown_event).run()

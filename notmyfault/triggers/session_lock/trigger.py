@@ -25,5 +25,8 @@ class SessionLockTrigger(PollingTrigger):
         self.emit({"state": state, "previous_state": state})
 
 
+create_sampler = SessionLockTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     SessionLockTrigger(meta, config, emit_event, shutdown_event).run()

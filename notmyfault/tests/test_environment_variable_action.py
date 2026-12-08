@@ -32,7 +32,7 @@ def test_manifest_is_cross_platform_without_capabilities():
     assert valid, errors
     assert meta["id"] == "environment_variable"
     assert meta["name"] == "环境变量"
-    assert meta["platforms"] == ["windows", "linux"]
+    assert "platforms" not in meta
     assert meta["permissions"] == ["native_api"]
     assert "requires_capabilities" not in meta
     assert meta["idempotent"] is False

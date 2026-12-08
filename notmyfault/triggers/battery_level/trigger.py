@@ -1,9 +1,8 @@
 """电量阈值触发器：电量跨过设定阈值时触发一次
-使用 psutil.sensors_battery()，无电池设备跳过采样；触发后需离开阈值 5 个百分点才再次允许触发
+通过 NotmyFault Platform 查询电池状态，无电池设备跳过采样；触发后需离开阈值 5 个百分点才再次允许触发
 """
 
-import psutil
-
+from notmyfault.plugin_api import platform
 from notmyfault.triggers.base import PollingTrigger
 
 
@@ -36,22 +35,26 @@ class BatteryLevelTrigger(PollingTrigger):
         self.threshold = threshold
 
     def poll(self) -> None:
-        try:
-            battery = psutil.sensors_battery()
-        except (NotImplementedError, OSError) as error:
-            raise RuntimeError("无法读取电池状态，系统可能未提供电池接口") from error
-        if battery is None:
+        battery = platform.power.battery()
+        raw_percent = battery.get("percent")
+        if raw_percent is None:
             return
-        percent = round(battery.percent)
-        state = "charging" if battery.power_plugged else "discharging"
+        percent = round(raw_percent)
+        on_battery = bool(battery.get("on_battery"))
+        state = "discharging" if on_battery else "charging"
 
-        if self.charge_state == "charging" and not battery.power_plugged:
+        if self.charge_state == "charging" and on_battery:
             return
-        if self.charge_state == "discharging" and battery.power_plugged:
+        if self.charge_state == "discharging" and not on_battery:
             return
 
-        self.emit({"battery_percent": percent, "state": state, "threshold": self.threshold, "direction": self.direction,
-                   "matched": percent <= self.threshold if self.direction == "below" else percent >= self.threshold})
+        self.emit({
+            "battery_percent": percent,
+            "state": state,
+            "threshold": self.threshold,
+            "direction": self.direction,
+            "matched": percent <= self.threshold if self.direction == "below" else percent >= self.threshold,
+        })
 
 
 create_sampler = BatteryLevelTrigger.from_context

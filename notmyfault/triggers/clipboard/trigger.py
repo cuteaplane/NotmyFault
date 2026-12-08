@@ -32,5 +32,8 @@ class ClipboardTrigger(PollingTrigger):
         self._last_content = current
 
 
+create_sampler = ClipboardTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     ClipboardTrigger(meta, config, emit_event, shutdown_event).run()

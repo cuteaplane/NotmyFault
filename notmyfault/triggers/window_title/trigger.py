@@ -28,5 +28,8 @@ class WindowTitleTrigger(PollingTrigger):
         self.emit({"title_pattern": self.pattern, "state": "opened" if matched else "closed", "matched_title": max(matched_titles, key=len) if matched else ""})
 
 
+create_sampler = WindowTitleTrigger.from_context
+
+
 def run(meta, config, emit_event, shutdown_event):
     WindowTitleTrigger(meta, config, emit_event, shutdown_event).run()

@@ -1,16 +1,20 @@
 {
     "id": "power_state",
     "name": "电源状态监测",
-    "semantic": "state",
-    "trigger_api": "event-v2",
     "description": "电源接入/电池/低电量/休眠恢复时触发",
     "version_code": 3,
     "version": "1.2",
     "package_name": "io.github.notmyfault.power_state",
-    "requires_capabilities": ["power.state"],
-    "permissions": [
-        "native_api"
+    "origin": "builtin",
+    "engines": {
+        "notmyfault_api": 1
+    },
+    "semantic": "state",
+    "trigger_api": "event-v2",
+    "requires_capabilities": [
+        "power.state"
     ],
+    "permissions": [],
     "outputs": [
         {
             "name": "state",
@@ -21,7 +25,10 @@
             "name": "battery_percent",
             "label": "电池电量",
             "type": "number",
-            "value_type": {"type": "int", "nullable": true}
+            "value_type": {
+                "type": "int",
+                "nullable": true
+            }
         }
     ],
     "params": [
