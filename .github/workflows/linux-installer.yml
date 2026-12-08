@@ -1,0 +1,99 @@
+name: Linux installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'notmyfault/**'
+      - 'dashboard/**'
+      - 'Win_toaster/**'
+      - 'installer/linux/**'
+      - 'installer/windows/build_installer.py'
+      - 'engine.py'
+      - 'dashboard.py'
+      - 'build.py'
+      - 'nmf.py'
+      - 'requirements.txt'
+      - 'logo.*'
+      - 'LICENSE'
+      - '.github/workflows/linux-installer.yml'
+  pull_request:
+    paths:
+      - 'notmyfault/**'
+      - 'dashboard/**'
+      - 'Win_toaster/**'
+      - 'installer/linux/**'
+      - 'installer/windows/build_installer.py'
+      - 'engine.py'
+      - 'dashboard.py'
+      - 'build.py'
+      - 'nmf.py'
+      - 'requirements.txt'
+      - 'logo.*'
+      - 'LICENSE'
+      - '.github/workflows/linux-installer.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Install checkout dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          runtime_dependencies=$(grep -m1 '^Depends:' installer/linux/control | cut -d' ' -f2- | tr -d ',')
+          apt-get install -y --no-install-recommends python3.14-venv desktop-file-utils $runtime_dependencies
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build installer
+        run: |
+          python3.14 -m venv /tmp/nmf-builder
+          /tmp/nmf-builder/bin/python installer/linux/build_deb.py --development-key
+      - name: Install and check package in the job container
+        run: |
+          apt-get install -y --no-install-recommends ./agent_files/linux-deb/*.deb
+          desktop-file-validate /usr/share/applications/notmyfault.desktop
+          systemd-analyze verify --man=no /usr/lib/systemd/system/notmyfault-platform.socket /usr/lib/systemd/system/notmyfault-platform@.service
+          test "$(systemctl is-enabled notmyfault-platform.socket || true)" = disabled
+          test ! -e /run/notmyfault-platform.sock
+          test ! -e /usr/lib/notmyfault/app/.private
+          test -f /usr/lib/notmyfault/app/dashboard/dist/index.html
+          runuser -u nobody -- /usr/lib/notmyfault/venv/bin/python3.14 -I -c 'import fastapi, webview; from PyQt6 import QtWebEngineWidgets'
+          runuser -u nobody -- /usr/lib/notmyfault/venv/bin/python3.14 /usr/lib/notmyfault/app/build.py verify --core
+          runuser -u nobody -- /usr/bin/nmf --help
+          apt-get remove -y notmyfault
+          test ! -e /usr/bin/notmyfault
+          test ! -e /usr/lib/systemd/system/notmyfault-platform.socket
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v6
+        with:
+          name: NotmyFault-linux-amd64-deb
+          path: agent_files/linux-deb/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: NotmyFault-linux-amd64-build-log
+          path: agent_files/linux-deb/build.log
+          if-no-files-found: ignore
+          retention-days: 7

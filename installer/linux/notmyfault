@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+if [ "$(/usr/bin/id -u)" = 0 ]; then
+    printf '%s\n' '请使用普通用户运行 NotmyFault。' >&2
+    exit 1
+fi
+base=/usr/lib/notmyfault
+case "${1-}" in
+    engine) shift; entry=engine.py ;;
+    init-keys)
+        shift
+        exec "$base/venv/bin/python3.14" -E -s "$base/app/build.py" init-keys --encrypt "$@"
+        ;;
+    *) entry=dashboard.py ;;
+esac
+exec "$base/venv/bin/python3.14" -E -s "$base/app/$entry" "$@"

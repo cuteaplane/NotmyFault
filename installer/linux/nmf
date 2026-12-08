@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec /usr/lib/notmyfault/venv/bin/python3.14 -E -s /usr/lib/notmyfault/app/nmf.py "$@"

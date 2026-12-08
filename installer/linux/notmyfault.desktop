@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NotmyFault
+Comment=Desktop automation rules and diagnostics
+Comment[zh_CN]=桌面自动化规则与诊断
+Exec=notmyfault
+Icon=notmyfault
+Terminal=false
+Categories=Utility;

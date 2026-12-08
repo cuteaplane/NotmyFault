@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -I
+import os
+import grp
+from pathlib import Path
+import subprocess
+import sys
+
+SYSTEMCTL = "/usr/bin/systemctl"
+SOCKET = "notmyfault-platform.socket"
+GROUP = "notmyfault-platform"
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        raise SystemExit("安装系统服务需要管理员授权，且不接受参数。")
+    if not Path("/run/systemd/system").is_dir():
+        raise SystemExit("当前系统未运行 systemd。")
+    try:
+        grp.getgrnam(GROUP)
+    except KeyError:
+        subprocess.run(["/usr/sbin/groupadd", "--system", "--force", GROUP], check=True, timeout=15)
+    subprocess.run([SYSTEMCTL, "daemon-reload"], check=True, timeout=15)
+    subprocess.run([SYSTEMCTL, "--no-ask-password", "enable", "--now", SOCKET], check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"系统服务安装失败：{error}") from None
